@@ -1,6 +1,10 @@
 packages:
   - "."
 
+overrides:
+  # GHSA-wp8c-jm64-5g84: parse5 DoS through incorrect low-surrogate pairing (<8.1.1)
+  parse5: ">=8.1.1 <9"
+
 onlyBuiltDependencies:
   - "@biomejs/biome"
   - esbuild
