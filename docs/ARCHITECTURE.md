@@ -165,8 +165,8 @@ Three small runtime dependencies, each doing work that should not be hand-rolled
 `@noble/ed25519` (signatures), `@hpcc-js/wasm-zstd` (decompression) and `age-encryption`
 (passphrase files, loaded only by the opt-in `@gainratio/browser/seal` export). The chunk store and
 the opt-in `@gainratio/browser/sqlite` and `@gainratio/browser/vector/sqlite`
-exports share one self-hosted SQLite 3.53.4 WASM build with the Apache-2.0 sqlite-vector
-1.1.2 extension statically linked. See [dependencies.md](dependencies.md) and
+exports share one self-hosted SQLite 3.55.0 WASM build with the Apache-2.0 sqlite-vector
+1.2.0 extension statically linked. See [dependencies.md](dependencies.md) and
 [`src/vector/sqlite/assets/README.md`](../src/vector/sqlite/assets/README.md) for pins,
 hashes and licenses.
 

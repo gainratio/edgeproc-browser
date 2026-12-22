@@ -68,8 +68,8 @@ function initializeNodeSqlite(
 function assertPinnedRuntime(index: SqliteDatabaseVectorIndex): void {
 	const runtime = index.runtimeInfo();
 	if (
-		runtime.sqliteVersion !== "3.53.4" ||
-		runtime.vectorVersion !== "1.1.2" ||
+		runtime.sqliteVersion !== "3.55.0" ||
+		runtime.vectorVersion !== "1.2.0" ||
 		runtime.vectorBackend !== "CPU" ||
 		runtime.bundledExtensions.join(",") !== "vector_version"
 	) {

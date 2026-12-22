@@ -95,8 +95,8 @@ describe("@gainratio/browser/sql/node from a packed tarball", () => {
 			id: 1,
 			rows: [{ name: "Ada", event: 1 }],
 			refused: expect.stringMatching(/append-only$/),
-			sqlite: "3.53.4",
-			vector: "1.1.2",
+			sqlite: "3.55.0",
+			vector: "1.2.0",
 		});
 	}, 60_000);
 });

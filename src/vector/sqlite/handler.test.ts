@@ -27,8 +27,8 @@ function fakeIndex(): VectorWorkerIndex {
 			vectorBytes: 0,
 		})),
 		runtimeInfo: vi.fn(() => ({
-			sqliteVersion: "3.53.4",
-			vectorVersion: "1.1.2",
+			sqliteVersion: "3.55.0",
+			vectorVersion: "1.2.0",
 			vectorBackend: "CPU",
 			bundledExtensions: ["vector_version"],
 		})),

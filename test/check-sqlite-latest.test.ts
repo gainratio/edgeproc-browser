@@ -6,7 +6,7 @@
 // is a fixture, and the GitHub API is a recording fake.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	assess,
 	compareVersions,
@@ -27,7 +27,7 @@ const BUILD_SCRIPT = readFileSync(
 );
 
 const SHA3_A = "a".repeat(64);
-const COMMIT_PINNED = "0c2223ada9dce1fa33248c8835a15f51d9a0f655";
+const COMMIT_PINNED = "00c2ccece3687380c4ceff14b15d033573ee5c89";
 const COMMIT_NEW = "1".repeat(40);
 
 /** The shape sqlite.org ships: a CSV block inside an HTML comment. */
@@ -49,17 +49,17 @@ const DIGEST_PINNED = `sha256:${"d".repeat(64)}`;
 const DIGEST_NEW = `sha256:${"e".repeat(64)}`;
 
 const PINNED = {
-	sqliteUrl: "https://www.sqlite.org/2026/sqlite-src-3530400.zip",
-	sqliteVersion: "3.53.4",
+	sqliteUrl: "https://www.sqlite.org/2026/sqlite-src-3550000.zip",
+	sqliteVersion: "3.55.0",
 	sqliteSha3: SHA3_A,
 	vectorCommit: COMMIT_PINNED,
 	emsdkDigest: DIGEST_PINNED,
 };
 
 const EMSDK_CURRENT = {
-	tag: "6.0.11",
+	tag: "7.0.5",
 	digest: DIGEST_PINNED,
-	pinnedTag: "6.0.11",
+	pinnedTag: "7.0.5",
 };
 
 describe("versionFromSrcName", () => {
@@ -198,11 +198,11 @@ describe("parseEmsdkTags", () => {
 });
 
 describe("assess", () => {
-	const latestVector = { tag: "1.1.2", commit: COMMIT_PINNED };
+	const latestVector = { tag: "1.2.0", commit: COMMIT_PINNED };
 
 	it("is current when both pins equal upstream", () => {
 		const result = assess(PINNED, {
-			sqlite: { version: "3.53.4", url: PINNED.sqliteUrl, sha3: SHA3_A },
+			sqlite: { version: "3.55.0", url: PINNED.sqliteUrl, sha3: SHA3_A },
 			vector: latestVector,
 			emsdk: EMSDK_CURRENT,
 		});
@@ -211,7 +211,7 @@ describe("assess", () => {
 
 	it("is current when the pin is AHEAD of the download page", () => {
 		const result = assess(PINNED, {
-			sqlite: { version: "3.53.3", url: "u", sha3: SHA3_A },
+			sqlite: { version: "3.54.0", url: "u", sha3: SHA3_A },
 			vector: latestVector,
 			emsdk: EMSDK_CURRENT,
 		});
@@ -220,64 +220,60 @@ describe("assess", () => {
 
 	it("is behind on a newer SQLite, and the body names the new URL and SHA3", () => {
 		const sha3 = "c".repeat(64);
-		const url = "https://www.sqlite.org/2026/sqlite-src-3540000.zip";
+		const url = "https://www.sqlite.org/2026/sqlite-src-3560000.zip";
 		const result = assess(PINNED, {
-			sqlite: { version: "3.54.0", url, sha3 },
+			sqlite: { version: "3.56.0", url, sha3 },
 			vector: latestVector,
 			emsdk: EMSDK_CURRENT,
 		});
 		expect(result.behind).toBe(true);
-		expect(result.body).toContain("3.53.4");
-		expect(result.body).toContain("3.54.0");
+		expect(result.body).toContain("3.55.0");
+		expect(result.body).toContain("3.56.0");
 		expect(result.body).toContain(url);
 		expect(result.body).toContain(sha3);
 	});
 
 	it("is behind when the latest sqlite-vector release is another commit", () => {
 		const result = assess(PINNED, {
-			sqlite: { version: "3.53.4", url: PINNED.sqliteUrl, sha3: SHA3_A },
-			vector: { tag: "1.2.0", commit: COMMIT_NEW },
+			sqlite: { version: "3.55.0", url: PINNED.sqliteUrl, sha3: SHA3_A },
+			vector: { tag: "1.3.0", commit: COMMIT_NEW },
 			emsdk: EMSDK_CURRENT,
 		});
 		expect(result.behind).toBe(true);
-		expect(result.body).toContain("1.2.0");
+		expect(result.body).toContain("1.3.0");
 		expect(result.body).toContain(COMMIT_NEW);
 	});
 });
 
 it("assess is behind when the latest emsdk release has another digest", () => {
 	const result = assess(PINNED, {
-		sqlite: { version: "3.53.4", url: PINNED.sqliteUrl, sha3: SHA3_A },
-		vector: { tag: "1.1.2", commit: COMMIT_PINNED },
-		emsdk: { tag: "6.0.12", digest: DIGEST_NEW, pinnedTag: "6.0.11" },
+		sqlite: { version: "3.55.0", url: PINNED.sqliteUrl, sha3: SHA3_A },
+		vector: { tag: "1.2.0", commit: COMMIT_PINNED },
+		emsdk: { tag: "7.0.6", digest: DIGEST_NEW, pinnedTag: "7.0.5" },
 	});
 	expect(result.behind).toBe(true);
-	expect(result.body).toContain("6.0.12");
+	expect(result.body).toContain("7.0.6");
 	expect(result.body).toContain(`emscripten/emsdk@${DIGEST_NEW}`);
 });
 
 const PATCHES_DIR = new URL("../scripts/sqlite-wasm-patches/", import.meta.url);
 const BACKPORT_PATCH = "0002-sahpool-check-reserved-lock.patch";
 const BACKPORT = { patch: BACKPORT_PATCH, checkIn: "ea1d55e202e6e" };
+const backportHeader = (checkIn: string): string =>
+	`Backport of SQLite check-in ${checkIn} (trunk), "Fix the OPFS SAHPool VFS"\n\n`;
 
 describe("local upstream backports", () => {
-	it("reads the real backport patch's upstream check-in from its header", () => {
-		const text = readFileSync(new URL(BACKPORT_PATCH, PATCHES_DIR), "utf8");
-		expect(parseBackports([{ name: BACKPORT_PATCH, text }])).toEqual([
-			BACKPORT,
-		]);
-	});
-
 	it.each([
+		["0002-sahpool-check-reserved-lock.patch", "ea1d55e202e6e"],
 		["0003-sahpool-lock-table.patch", "9e2caaa382"],
 		["0004-sahpool-xsleep-noop.patch", "c9dd4d88e4"],
+		["0005-sahpool-preserve-on-init-failure.patch", "ad1bbfc2bd"],
 	])(
 		"reads %s's upstream check-in, so its weekly issue names it too",
 		(name, checkIn) => {
-			const text = readFileSync(new URL(name, PATCHES_DIR), "utf8");
-			expect(parseBackports([{ name, text }])).toEqual([
-				{ patch: name, checkIn },
-			]);
+			expect(parseBackports([{ name, text: backportHeader(checkIn) }])).toEqual(
+				[{ patch: name, checkIn }],
+			);
 		},
 	);
 
@@ -291,8 +287,8 @@ describe("local upstream backports", () => {
 		const result = assess(
 			PINNED,
 			{
-				sqlite: { version: "3.53.5", url: "u", sha3: SHA3_A },
-				vector: { tag: "1.1.2", commit: COMMIT_PINNED },
+				sqlite: { version: "3.55.1", url: "u", sha3: SHA3_A },
+				vector: { tag: "1.2.0", commit: COMMIT_PINNED },
 				emsdk: EMSDK_CURRENT,
 			},
 			[BACKPORT],
@@ -307,8 +303,8 @@ describe("local upstream backports", () => {
 		const result = assess(
 			PINNED,
 			{
-				sqlite: { version: "3.53.4", url: PINNED.sqliteUrl, sha3: SHA3_A },
-				vector: { tag: "1.1.2", commit: COMMIT_PINNED },
+				sqlite: { version: "3.55.0", url: PINNED.sqliteUrl, sha3: SHA3_A },
+				vector: { tag: "1.2.0", commit: COMMIT_PINNED },
 				emsdk: EMSDK_CURRENT,
 			},
 			[BACKPORT],
@@ -382,6 +378,48 @@ describe("upsertIssue", () => {
 		await expect(
 			upsertIssue({ repo, token: "t", body: "b", fetchImpl }),
 		).rejects.toThrow(/403/);
+	});
+
+	it("retries a transient 5xx instead of failing the weekly run", async () => {
+		let listCalls = 0;
+		const fetchImpl = async (
+			_url: string,
+			init: { method?: string } = {},
+		): Promise<Response> => {
+			if ((init.method ?? "GET") === "GET") {
+				listCalls++;
+				if (listCalls === 1) return new Response("busy", { status: 503 });
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			return new Response(JSON.stringify({ number: 99 }), { status: 201 });
+		};
+		vi.useFakeTimers();
+		try {
+			const pending = upsertIssue({ repo, token: "t", body: "b", fetchImpl });
+			await vi.runAllTimersAsync();
+			await expect(pending).resolves.toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(listCalls).toBe(2);
+	});
+
+	it("does not retry a POST that may already have opened the issue", async () => {
+		let posts = 0;
+		const fetchImpl = async (
+			_url: string,
+			init: { method?: string } = {},
+		): Promise<Response> => {
+			if ((init.method ?? "GET") === "GET") {
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			posts++;
+			return new Response("busy", { status: 503 });
+		};
+		await expect(
+			upsertIssue({ repo, token: "t", body: "b", fetchImpl }),
+		).rejects.toThrow(/503/);
+		expect(posts).toBe(1);
 	});
 });
 

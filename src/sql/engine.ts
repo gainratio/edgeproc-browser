@@ -1,6 +1,6 @@
 // The SQL engine that runs INSIDE the Worker, on the official sqlite-wasm OO1
-// API. It owns one connection to the pinned build (SQLite 3.53.4 compiled with
-// FTS5 and JSON1, plus sqlite-vector 1.1.2), so one database can hold rows, an
+// API. It owns one connection to the pinned build (SQLite 3.55.0 compiled with
+// FTS5 and JSON1, plus sqlite-vector 1.2.0), so one database can hold rows, an
 // FTS5 index and vectors and join them in one query. Nothing here re-implements
 // SQL: every call is a prepared statement on that connection.
 
@@ -26,8 +26,8 @@ import type {
 } from "./types.js";
 import { SqlTransactionEndedError } from "./types.js";
 
-export const PINNED_SQLITE_VERSION = "3.53.4";
-export const PINNED_VECTOR_VERSION = "1.1.2";
+export const PINNED_SQLITE_VERSION = "3.55.0";
+export const PINNED_VECTOR_VERSION = "1.2.0";
 
 type RawBind = ReadonlyArray<unknown> | Readonly<Record<string, unknown>>;
 

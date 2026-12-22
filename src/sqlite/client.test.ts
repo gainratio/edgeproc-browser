@@ -125,7 +125,7 @@ function valueFor(request: SqliteStateWorkerRequest): unknown {
 		case "runtime-info":
 			return {
 				name: "client",
-				sqliteVersion: "3.53.4",
+				sqliteVersion: "3.55.0",
 				persistence: "memory",
 				ownership: "isolated-worker",
 				schemaVersion: 1,
@@ -165,7 +165,7 @@ describe("SqliteStateStoreClient", () => {
 		await store.discardImport(stage.stageId);
 		await store.commitImport(stage.stageId);
 		await store.reset();
-		expect((await store.runtimeInfo()).sqliteVersion).toBe("3.53.4");
+		expect((await store.runtimeInfo()).sqliteVersion).toBe("3.55.0");
 		expect(worker.requests.some((request) => "sql" in request)).toBe(false);
 		await store.dispose();
 		await store.dispose();

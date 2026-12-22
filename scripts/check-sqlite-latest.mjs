@@ -199,11 +199,38 @@ export function assess(pinned, latest, backports = []) {
 	return { behind: sections.length > 0, body };
 }
 
+// GitHub and the upstream sites occasionally answer a healthy request with a
+// transient 5xx or drop the connection. Retry a few times with a short backoff
+// so a blip is not reported as "the watchdog cannot see"; any other non-2xx
+// (auth, rate limit, a moved endpoint) still fails closed immediately. A POST
+// is never retried: the request may have opened the issue before the response
+// was lost, and a retry would duplicate it.
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [250, 1000, 2500];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function request(fetchImpl, url, init = {}) {
-	const res = await fetchImpl(url, init);
-	if (!res.ok)
-		throw new Error(`${init.method ?? "GET"} ${url} -> ${res.status}`);
-	return res;
+	const method = init.method ?? "GET";
+	const canRetry = method !== "POST";
+	for (let attempt = 0; ; attempt++) {
+		let res;
+		try {
+			res = await fetchImpl(url, init);
+		} catch (error) {
+			if (!canRetry || attempt >= RETRY_DELAYS_MS.length) throw error;
+			await sleep(RETRY_DELAYS_MS[attempt]);
+			continue;
+		}
+		if (res.ok) return res;
+		const error = new Error(`${method} ${url} -> ${res.status}`);
+		if (
+			!canRetry ||
+			!RETRYABLE_STATUS.has(res.status) ||
+			attempt >= RETRY_DELAYS_MS.length
+		)
+			throw error;
+		await sleep(RETRY_DELAYS_MS[attempt]);
+	}
 }
 
 /** Open the update issue, or update the one already open. Never duplicates. */

@@ -1,5 +1,5 @@
 // @gainratio/browser/sql — a typed SQL seam over the library's own SQLite build
-// (SQLite 3.53.4 + FTS5 + JSON1 + sqlite-vector 1.1.2), run in its Worker, on
+// (SQLite 3.55.0 + FTS5 + JSON1 + sqlite-vector 1.2.0), run in its Worker, on
 // OPFS, with the device memory profile applied. No consumer imports sqlite3
 // files by path.
 export type {

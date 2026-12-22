@@ -25,8 +25,8 @@ test("persists exact vector search in OPFS across a Worker restart", async ({
 
 	expect(result).toEqual({
 		runtime: {
-			sqliteVersion: "3.53.4",
-			vectorVersion: "1.1.2",
+			sqliteVersion: "3.55.0",
+			vectorVersion: "1.2.0",
 			vectorBackend: "CPU",
 			bundledExtensions: ["vector_version"],
 		},
@@ -59,7 +59,7 @@ test("exports, validates, atomically imports, and reopens application state", as
 	expect(result.crossOriginIsolated).toBe(true);
 	expect(result.runtime).toEqual({
 		name: expect.stringMatching(/^state-/),
-		sqliteVersion: "3.53.4",
+		sqliteVersion: "3.55.0",
 		persistence: "opfs",
 		ownership: "shared-opfs-web-locks",
 		schemaVersion: 3,

@@ -80,8 +80,8 @@ async function openIndex(
 		);
 		const runtime = opened.runtimeInfo();
 		if (
-			runtime.sqliteVersion !== "3.53.4" ||
-			runtime.vectorVersion !== "1.1.2" ||
+			runtime.sqliteVersion !== "3.55.0" ||
+			runtime.vectorVersion !== "1.2.0" ||
 			runtime.bundledExtensions.join(",") !== "vector_version"
 		) {
 			throw new Error(

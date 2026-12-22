@@ -83,25 +83,25 @@ describe("published artefact contract", () => {
 		}
 		expect(existsSync(join(assets, "opfsAsyncProxySource.js"))).toBe(true);
 
-		// Upstream 3.53.4 plus the local patch set documented in assets/README.md.
+		// Upstream 3.55.0 plus the local patch set documented in assets/README.md.
 		const expected = [
 			{
 				file: "sqlite3.mjs",
-				bytes: 819_040,
+				bytes: 849_401,
 				sha256:
-					"de242282567fefed5c16b29a1ed6fa9902ccd1671f1840cf2a6c2d6872f8a5d3",
+					"e865c9d0f6ea7f2b7d3cfbea643b6ace4a8a948fc6b31113cb729a4ee202771f",
 			},
 			{
 				file: "sqlite3.wasm",
-				bytes: 932_259,
+				bytes: 959_271,
 				sha256:
-					"6a6f7e4b0f4249300964bd402a084387eea5df2120d2eca61bdfbff9eb226b58",
+					"69fa92880e27393036d200aaa9962708aeb3f3dc5fb32398d99c8cc591eecd75",
 			},
 			{
 				file: "sqlite3-opfs-async-proxy.js",
-				bytes: 42_696,
+				bytes: 42_691,
 				sha256:
-					"e9a55a030682ca706c7ada8cb521718c6730a2637c6f1a8b63a677a635e035f7",
+					"94a0f58ad35924c377151da51264b2f699cf65d374dacbf401a2f0ed56d284e0",
 			},
 		] as const;
 		for (const artifact of expected) {

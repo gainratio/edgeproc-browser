@@ -227,8 +227,8 @@ await index.clear(); // returns the exact count; removes every local vector
 await index.dispose();
 ```
 
-This uses SQLite 3.53.4 plus the Apache-2.0 sqlite-vector 1.1.2 extension, statically linked
-into a 934,257-byte WASM file. It does not ship FAISS, SQLiteAI sync/memory/network modules,
+This uses SQLite 3.55.0 plus the Apache-2.0 sqlite-vector 1.2.0 extension, statically linked
+into a 959,271-byte WASM file. It does not ship FAISS, SQLiteAI sync/memory/network modules,
 an embedding model, or a backend. Search is exact FLOAT32 cosine distance; filters are
 parameterized equality checks ANDed together. SQLite runs in its own Worker, and persistent
 mode uses the OPFS SAH-pool VFS. One index has one owner: a second tab gets a clear open error

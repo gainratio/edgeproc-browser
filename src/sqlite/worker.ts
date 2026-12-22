@@ -156,7 +156,7 @@ async function openStore(
 			persistence === "opfs",
 		);
 		const info = await opened.runtimeInfo();
-		if (info.sqliteVersion !== "3.53.4") {
+		if (info.sqliteVersion !== "3.55.0") {
 			throw new Error(`unexpected SQLite runtime: ${info.sqliteVersion}`);
 		}
 		return opened;

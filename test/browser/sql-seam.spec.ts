@@ -13,8 +13,8 @@ test("the public SQL seam: one OPFS database with FTS5 + vectors, typed fallback
 
 	expect(result.storage).toMatchObject({ persistence: "opfs" });
 	expect(result.runtime).toEqual({
-		sqliteVersion: "3.53.4",
-		vectorVersion: "1.1.2",
+		sqliteVersion: "3.55.0",
+		vectorVersion: "1.2.0",
 		fts5: true,
 		json1: true,
 	});

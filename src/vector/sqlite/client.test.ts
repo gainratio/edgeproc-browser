@@ -124,8 +124,8 @@ function valueFor(request: SqliteVectorWorkerRequest): unknown {
 			};
 		case "runtime-info":
 			return {
-				sqliteVersion: "3.53.4",
-				vectorVersion: "1.1.2",
+				sqliteVersion: "3.55.0",
+				vectorVersion: "1.2.0",
 				vectorBackend: "CPU",
 				bundledExtensions: ["vector_version"],
 			};
@@ -186,7 +186,7 @@ describe("SqliteVectorIndexClient", () => {
 		expect(await index.deleteWhere({ tenant: "client" })).toBe(2);
 		expect(await index.clear()).toBe(3);
 		expect((await index.stats()).vectorBytes).toBe(8);
-		expect((await index.runtimeInfo()).vectorVersion).toBe("1.1.2");
+		expect((await index.runtimeInfo()).vectorVersion).toBe("1.2.0");
 		expect(worker.requests).toContainEqual({
 			id: expect.any(Number),
 			operation: "insert-keyed",
