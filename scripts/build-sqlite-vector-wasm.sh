@@ -5,20 +5,20 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/edgeproc-sqlite-vector.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
-SQLITE_URL=https://www.sqlite.org/2026/sqlite-src-3530400.zip
-SQLITE_SHA3=b834d474b9b393d85a9e3ee4cc11f1329e007e9376a424ee740796f5c4bda3a8
-VECTOR_COMMIT=0c2223ada9dce1fa33248c8835a15f51d9a0f655
-# emscripten/emsdk:6.0.11 (2026-10-02), multi-arch manifest-list digest.
-EMSDK_IMAGE=emscripten/emsdk@sha256:cdefec943f04fd4b2b2fe23b0a1a346be9fc560ef5784a83faa27dd351381372
-# Emscripten 6.0.11's default incoming Module API plus wasmBinary, which 6.0.2
+SQLITE_URL=https://www.sqlite.org/2026/sqlite-src-3550000.zip
+SQLITE_SHA3=1f452f4ec87773effe57e6cb21a437383b90837d4ad68873de3cecca3c193f0f
+VECTOR_COMMIT=00c2ccece3687380c4ceff14b15d033573ee5c89
+# emscripten/emsdk:7.0.5 (2026-12-11), multi-arch manifest-list digest.
+EMSDK_IMAGE=emscripten/emsdk@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1
+# Emscripten 7.0.5's default incoming Module API plus wasmBinary, which 6.0.2
 # dropped from the default; the Node entry passes the wasm bytes through it.
 INCOMING_MODULE_JS_API=ENVIRONMENT,arguments,canvas,dynamicLibraries,elementPointerLock,instantiateWasm,locateFile,monitorRunDependencies,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,setStatus,statusMessage,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmBinary
-JS_SHA256=f4a630aec3e4862e0c55438f2cc790a77240d194911d47b6520a5fa03bad3d08
-WASM_SHA256=6a6f7e4b0f4249300964bd402a084387eea5df2120d2eca61bdfbff9eb226b58
-OPFS_PROXY_SHA256=0afe66f23424456c0eb1de5f599075fd676d869044a017a1058888007e2dbf92
+JS_SHA256=58c482ed2f7cdeae54c05695e234e0f141475457ca47dd71213068e2ad641c8c
+WASM_SHA256=69fa92880e27393036d200aaa9962708aeb3f3dc5fb32398d99c8cc591eecd75
+OPFS_PROXY_SHA256=72262ee70b64c574ee549dcee4b93d45ef0a894026e50cb1beb8ad72614b98fd
 # After the local patch set (src/vector/sqlite/assets/README.md, "Local patches").
-PATCHED_JS_SHA256=de242282567fefed5c16b29a1ed6fa9902ccd1671f1840cf2a6c2d6872f8a5d3
-PATCHED_OPFS_PROXY_SHA256=e9a55a030682ca706c7ada8cb521718c6730a2637c6f1a8b63a677a635e035f7
+PATCHED_JS_SHA256=e865c9d0f6ea7f2b7d3cfbea643b6ace4a8a948fc6b31113cb729a4ee202771f
+PATCHED_OPFS_PROXY_SHA256=94a0f58ad35924c377151da51264b2f699cf65d374dacbf401a2f0ed56d284e0
 
 curl --fail --location --silent --show-error "$SQLITE_URL" \
 	--output "$WORK/sqlite-src.zip"
@@ -30,7 +30,7 @@ git clone --quiet https://github.com/sqliteai/sqlite-vector.git "$WORK/sqlite-ve
 git -C "$WORK/sqlite-vector" checkout --quiet "$VECTOR_COMMIT"
 test "$(git -C "$WORK/sqlite-vector" rev-parse HEAD)" = "$VECTOR_COMMIT"
 
-cat > "$WORK/sqlite-src-3530400/ext/wasm/sqlite3_vector_wasm_init.c" <<'EOF'
+cat > "$WORK/sqlite-src-3550000/ext/wasm/sqlite3_vector_wasm_init.c" <<'EOF'
 #include "sqlite3.h"
 #include "sqlite-vector.h"
 
@@ -51,7 +51,7 @@ docker run --rm --platform linux/amd64 \
 		printf "#!/bin/sh\nexec /emsdk/upstream/bin/wasm-opt \"\$@\" --disable-compact-imports\n" \
 			> /work/wasm-opt
 		chmod +x /work/wasm-opt
-		cd /work/sqlite-src-3530400
+		cd /work/sqlite-src-3550000
 		./configure --with-emsdk=/emsdk --disable-tcl
 		make -j2 sqlite3.c
 		cd ext/wasm
@@ -66,25 +66,24 @@ docker run --rm --platform linux/amd64 \
 			b-bundler
 	'
 
-OUT=$WORK/sqlite-src-3530400/ext/wasm/jswasm
+OUT=$WORK/sqlite-src-3550000/ext/wasm/jswasm
+# SQLite's bundler target leaves the wasm beside the build, not in jswasm/.
+WASM_OUT=$WORK/sqlite-src-3550000/ext/wasm/jswasm/bundler/sqlite3-bundler-friendly.wasm
 test "$(openssl dgst -sha256 "$OUT/sqlite3-bundler-friendly.mjs" | awk '{print $NF}')" = "$JS_SHA256"
-test "$(openssl dgst -sha256 "$OUT/sqlite3.wasm" | awk '{print $NF}')" = "$WASM_SHA256"
+test "$(openssl dgst -sha256 "$WASM_OUT" | awk '{print $NF}')" = "$WASM_SHA256"
 test "$(openssl dgst -sha256 "$OUT/sqlite3-opfs-async-proxy.js" | awk '{print $NF}')" = "$OPFS_PROXY_SHA256"
 
 install -m 0644 "$OUT/sqlite3-bundler-friendly.mjs" \
 	"$ROOT/src/vector/sqlite/assets/sqlite3.mjs"
-install -m 0644 "$OUT/sqlite3.wasm" \
+install -m 0644 "$WASM_OUT" \
 	"$ROOT/src/vector/sqlite/assets/sqlite3.wasm"
 install -m 0644 "$OUT/sqlite3-opfs-async-proxy.js" \
 	"$ROOT/src/vector/sqlite/assets/sqlite3-opfs-async-proxy.js"
 
 # Local patches: the OPFS async proxy is spawned inline (no network fetch) and
-# the installer's zombie timer guards only the Worker load, not OPFS init
-# (0001); the opfs-sahpool VFS reports RESERVED locks truthfully so a hot
-# journal is rolled back after a crash (0002, upstream check-in ea1d55e202e6e);
-# two handles on one file lock against each other (0003, upstream 9e2caaa382);
-# its xSleep is a no-op instead of the default VFS's (0004, upstream c9dd4d88e4);
-# a failed setup keeps the pool's slots (0005, upstream ad1bbfc2bd).
+# the installer's zombie timer guards only the Worker load, not OPFS init.
+# SQLite 3.55.0 includes the sahpool backports this script previously applied
+# (0002-0005); they were dropped when the pin moved to 3.55.0.
 for patch in "$ROOT"/scripts/sqlite-wasm-patches/*.patch; do
 	git -C "$ROOT" apply --whitespace=nowarn "$patch"
 done

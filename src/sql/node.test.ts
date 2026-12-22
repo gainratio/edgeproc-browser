@@ -17,8 +17,8 @@ describe("openNodeSqlDatabase", () => {
 
 		const info = await db.runtimeInfo();
 		expect(info).toMatchObject({
-			sqliteVersion: "3.53.4",
-			vectorVersion: "1.1.2",
+			sqliteVersion: "3.55.0",
+			vectorVersion: "1.2.0",
 			fts5: true,
 			json1: true,
 		});

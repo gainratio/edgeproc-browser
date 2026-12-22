@@ -27,11 +27,11 @@
 /* @preserve
 ** This code was built from sqlite3 version...
 **
-** SQLITE_VERSION "3.53.4"
-** SQLITE_VERSION_NUMBER 3053004
-** SQLITE_SOURCE_ID "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+** SQLITE_VERSION "3.55.0"
+** SQLITE_VERSION_NUMBER 3055000
+** SQLITE_SOURCE_ID "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985"
 **
-** Emscripten SDK: 6.0.11
+** Emscripten SDK: 7.0.5
 */
 // This code implements the `-sMODULARIZE` settings by taking the generated
 // JS program code (INNER_JS_CODE) and wrapping it in a factory function.
@@ -58,7 +58,7 @@ async function sqlite3InitModule(moduleArg = {}) {
 // can continue to use Module afterwards as well.
 
 // Determine the runtime environment we are in. You can customize this by
-// setting the ENVIRONMENT setting at compile time (see settings.js).
+// setting the ENVIRONMENT setting at compile time.
 
 // Attempt to auto-detect the environment
 var ENVIRONMENT_IS_WEB = !!globalThis.window;
@@ -90,7 +90,7 @@ var ENVIRONMENT_IS_SHELL = !ENVIRONMENT_IS_WEB && !ENVIRONMENT_IS_NODE && !ENVIR
 /**
    This file was preprocessed using:
 
-   ./c-pp -o ./bld/pre-js.bundler.js -Dtarget:es6-module -Dtarget:es6-bundler-friendly -DModule.instantiateWasm api/pre-js.c-pp.js
+   ./c-pp -o ./bld/pre-js.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly -Dsqlite3.wasm.base64=./jswasm/sqlite3.wasm -DModule.instantiateWasm api/pre-js.c-pp.js
 */
 /* END FILE: api/pre-js.js. */
 // end include: ./bld/pre-js.bundler.js
@@ -166,11 +166,13 @@ var err = console.error.bind(console);
 //    site/build/text/docs/api_reference/preamble.js.txt
 // You can also build docs locally as HTML or other formats in site/
 // An online HTML version (which may be of a different version of Emscripten)
-//    is up at http://kripken.github.io/emscripten-site/docs/api_reference/preamble.js.html
+//    is up at https://emscripten.org/docs/api_reference/preamble.js.html
 
 var wasmBinary;
 
 // Wasm globals
+
+var wasmModule;
 
 //========================================
 // Runtime essentials
@@ -238,8 +240,8 @@ function updateMemoryViews() {
   
   HEAP32 = new Int32Array(b);
   HEAPU32 = new Uint32Array(b);
-  HEAPF32 = new Float32Array(b);
-  HEAPF64 = new Float64Array(b);
+  
+  
   HEAP64 = new BigInt64Array(b);
   
 }
@@ -247,8 +249,6 @@ function updateMemoryViews() {
 // In non-standalone/normal mode, we create the memory here.
 // include: runtime_init_memory.js
 // Create the wasm memory. (Note: this only applies if IMPORTED_MEMORY is defined)
-
-// check for full engine support (use string 'subarray' to avoid closure compiler confusion)
 
 function initMemory() {
 
@@ -283,7 +283,7 @@ function initMemory() {
 function preRun() {
   var preRun = Module['preRun'];
   if (preRun) {
-    if (typeof preRun == 'function') preRun = [preRun];
+    if (typeof preRun === 'function') preRun = [preRun];
     onPreRuns.push(...preRun);
   }
   // Begin ATPRERUNS hooks
@@ -311,7 +311,7 @@ function postRun() {
 
   var postRun = Module['postRun'];
   if (postRun) {
-    if (typeof postRun == 'function') postRun = [postRun];
+    if (typeof postRun === 'function') postRun = [postRun];
     onPostRuns.push(...postRun);
   }
 
@@ -343,18 +343,7 @@ function abort(what) {
   // a trap or not based on a hidden field within the object. So at the moment
   // we don't have a way of throwing a wasm trap from JS. TODO Make a JS API that
   // allows this in the wasm spec.
-
-  // Suppress closure compiler warning here. Closure compiler's builtin extern
-  // definition for WebAssembly.RuntimeError claims it takes no arguments even
-  // though it can.
-  // TODO(https://github.com/google/closure-compiler/pull/3913): Remove if/when upstream closure gets fixed.
-  /** @suppress {checkTypes} */
-  var e = new WebAssembly.RuntimeError(what);
-
-  // Throw the error whether or not MODULARIZE is set because abort is used
-  // in code paths apart from instantiation where an exception is expected
-  // to be thrown when abort is called.
-  throw e;
+  throw new WebAssembly.RuntimeError(what);
 }
 
 var wasmBinaryFile;
@@ -387,8 +376,8 @@ async function getWasmBinary(binaryFile) {
   if (!wasmBinary) {
     // Fetch the binary using readAsync
     try {
-      var response = await readAsync(binaryFile);
-      return new Uint8Array(response);
+      // Await so a rejection is caught and falls back to getBinarySync.
+      return await readAsync(binaryFile);
     } catch {
       // Fall back to getBinarySync below;
     }
@@ -451,15 +440,6 @@ async function createWasm() {
     return wasmExports;
   }
 
-  // Prefer streaming instantiation if available.
-  function receiveInstantiationResult(result) {
-    // 'result' is a ResultObject object which has both the module and instance.
-    // receiveInstance() will swap in the exports (to Module.asm) so they can be called
-    // TODO: Due to Closure regression https://github.com/google/closure-compiler/issues/3193, the above line no longer optimizes out down to the following line.
-    // When the regression is fixed, can restore the above PTHREADS-enabled path.
-    return receiveInstance(result['instance']);
-  }
-
   var info = getWasmImports();
 
   // User shell pages can write their own Module.instantiateWasm = function(imports, successCallback) callback
@@ -471,20 +451,22 @@ async function createWasm() {
   var instantiateWasm = Module['instantiateWasm'];
   if (instantiateWasm) {
     return new Promise((resolve) => {
-        instantiateWasm(info, (inst) => resolve(receiveInstance(inst)));
+        instantiateWasm(info, (inst, mod) => {
+          wasmModule = mod;
+          resolve(receiveInstance(inst));
+        });
     });
   }
 
   wasmBinaryFile ??= findWasmBinary();
   var result = await instantiateAsync(wasmBinary, wasmBinaryFile, info);
-  var exports = receiveInstantiationResult(result);
-  return exports;
+  wasmModule = result.module;
+  return receiveInstance(result.instance);
 }
 
 // end include: preamble.js
 
 // Begin JS library code
-
 
   class ExitStatus {
       name = 'ExitStatus';
@@ -493,10 +475,8 @@ async function createWasm() {
         this.status = status;
       }
     }
-
   /** @type {!Int8Array} */
   var HEAP8;
-
   var callRuntimeCallbacks = (callbacks) => {
       while (callbacks.length > 0) {
         // Pass the module as the first argument.
@@ -505,19 +485,51 @@ async function createWasm() {
     };
   var onPostRuns = [];
   var addOnPostRun = (cb) => onPostRuns.push(cb);
-
   var onPreRuns = [];
   var addOnPreRun = (cb) => onPreRuns.push(cb);
 
-
   var noExitRuntime = true;
-
   var stackRestore = (val) => __emscripten_stack_restore(val);
-
   var stackSave = () => _emscripten_stack_get_current();
-
   var wasmMemory;
-
+  const EACCES = 2;
+  const EAGAIN = 6;
+  const EBADF = 8;
+  const EBUSY = 10;
+  const EEXIST = 20;
+  const EFBIG = 22;
+  const EINVAL = 28;
+  const EIO = 29;
+  const EISDIR = 31;
+  const ELOOP = 32;
+  const EMFILE = 33;
+  const EMLINK = 34;
+  const ENODEV = 43;
+  const ENOENT = 44;
+  const ENOMEM = 48;
+  const ENOSYS = 52;
+  const ENOTDIR = 54;
+  const ENOTEMPTY = 55;
+  const ENOTTY = 59;
+  const EPERM = 63;
+  const ESPIPE = 70;
+  const EXDEV = 75;
+  const FS_MAX_OPEN_FDS = 4096;
+  var FS_createDataFile = (...args) => FS.createDataFile(...args);
+  var preloadPlugins = [];
+  var FS_handledByPreloadPlugin = async (byteArray, fullname) => {
+      // Ensure plugins are ready.
+      if (typeof Browser !== 'undefined') Browser.init();
+  
+      for (var plugin of preloadPlugins) {
+        if (plugin['canHandle'](fullname)) {
+          return plugin['handle'](byteArray, fullname);
+        }
+      }
+      // If no plugin handled this file then return the original/unmodified
+      // byteArray.
+      return byteArray;
+    };
   var PATH = {
   isAbs:(path) => path.charAt(0) === '/',
   splitPath:(filename) => {
@@ -578,15 +590,6 @@ async function createWasm() {
 join:(...paths) => PATH.normalize(paths.join('/')),
 join2:(l, r) => PATH.normalize(l + '/' + r),
 };
-
-var initRandomFill = () => {
-
-    return (view) => (crypto.getRandomValues(view), 0);
-  };
-var randomFill = (view) => (randomFill = initRandomFill())(view);
-
-
-
 var PATH_FS = {
 resolve:(...args) => {
       var resolvedPath = '',
@@ -594,7 +597,7 @@ resolve:(...args) => {
       for (var i = args.length - 1; i >= -1 && !resolvedAbsolute; i--) {
         var path = (i >= 0) ? args[i] : FS.cwd();
         // Skip empty and invalid entries
-        if (typeof path != 'string') {
+        if (typeof path !== 'string') {
           throw new TypeError('Arguments to path.resolve must be strings');
         } else if (!path) {
           return ''; // an invalid portion invalidates the whole thing
@@ -640,110 +643,120 @@ relative:(from, to) => {
       return outputParts.join('/');
     },
 };
+var dependenciesPromise = null;
+var dependenciesPromiseResolve = null;
+var resolveRunDependencies = async () => dependenciesPromise;
+var runDependencies = 0;
+var removeRunDependency = (id) => {
+    runDependencies--;
 
+    Module['monitorRunDependencies']?.(runDependencies);
 
-var UTF8Decoder = new TextDecoder();
+    if (!runDependencies) {
+      dependenciesPromiseResolve();
+    }
+  };
+var addRunDependency = (id) => {
+    if (!runDependencies) {
+      dependenciesPromise = new Promise((resolve) => dependenciesPromiseResolve = resolve);
+    }
+    runDependencies++;
 
+    Module['monitorRunDependencies']?.(runDependencies);
 
-  /**
-   * heapOrArray is either a regular array, or a JavaScript typed array view.
-   * @param {number} idx
-   * @param {number=} maxBytesToRead
-   * @param {boolean=} ignoreNul
-   * @return {number}
-   */
-  var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
-      var maxIdx = idx + maxBytesToRead;
-      if (ignoreNul) return maxIdx;
-      // TextDecoder needs to know the byte length in advance, it doesn't stop on
-      // null terminator by itself.
-      // As a tiny code save trick, compare idx against maxIdx using a negation,
-      // so that maxBytesToRead=undefined/NaN means Infinity.
-      while (heapOrArray[idx] && !(idx >= maxIdx)) ++idx;
-      return idx;
-    };
-  
-    /**
-   * Given a pointer 'idx' to a null-terminated UTF8-encoded string in the given
-   * array that contains uint8 values, returns a copy of that string as a
-   * Javascript String object.
-   * heapOrArray is either a regular array, or a JavaScript typed array view.
-   * @param {number=} idx
-   * @param {number=} maxBytesToRead
-   * @param {boolean=} ignoreNul - If true, the function will not stop on a NUL character.
-   * @return {string}
-   */
-  var UTF8ArrayToString = (heapOrArray, idx = 0, maxBytesToRead, ignoreNul) => {
-  
-      var endPtr = findStringEnd(heapOrArray, idx, maxBytesToRead, ignoreNul);
-  
-      return UTF8Decoder.decode(heapOrArray.buffer ? heapOrArray.subarray(idx, endPtr) : new Uint8Array(heapOrArray.slice(idx, endPtr)));
-    };
-  
-  var FS_stdin_getChar_buffer = [];
-  
-  var lengthBytesUTF8 = (str) => {
-      var len = 0;
-      for (var i = 0; i < str.length; ++i) {
-        // Gotcha: charCodeAt returns a 16-bit word that is a UTF-16 encoded code
-        // unit, not a Unicode code point of the character! So decode
-        // UTF16->UTF32->UTF8.
-        // See http://unicode.org/faq/utf_bom.html#utf16-3
-        var c = str.charCodeAt(i); // possibly a lead surrogate
-        if (c <= 0x7F) {
-          len++;
-        } else if (c <= 0x7FF) {
-          len += 2;
-        } else if (c >= 0xD800 && c <= 0xDFFF) {
-          len += 4; ++i;
-        } else {
-          len += 3;
-        }
+  };
+var asyncLoad = async (url) => {
+    var arrayBuffer = await readAsync(url);
+    return new Uint8Array(arrayBuffer);
+  };
+var getUniqueRunDependency = (id) => {
+    return id;
+  };
+var FS_preloadFile = async (parent, name, url, canRead = undefined, canWrite = undefined, dontCreateFile = undefined, canOwn = undefined, preFinish = undefined) => {
+    // TODO we should allow people to just pass in a complete filename instead
+    // of parent and name being that we just join them anyways
+    var fullname = name ? PATH_FS.resolve(PATH.join2(parent, name)) : parent;
+    var dep = getUniqueRunDependency(`cp ${fullname}`); // might have several active requests for the same fullname
+    addRunDependency(dep);
+
+    try {
+      var byteArray = url;
+      if (typeof url === 'string') {
+        byteArray = await asyncLoad(url);
       }
-      return len;
-    };
-  
-  var stringToUTF8Array = (str, heap, outIdx, maxBytesToWrite) => {
-      // Parameter maxBytesToWrite is not optional. Negative values, 0, null,
-      // undefined and false each don't write out any bytes.
-      if (!(maxBytesToWrite > 0))
-        return 0;
-  
-      var startIdx = outIdx;
-      var endIdx = outIdx + maxBytesToWrite - 1; // -1 for string null terminator.
-      for (var i = 0; i < str.length; ++i) {
-        // For UTF8 byte structure, see http://en.wikipedia.org/wiki/UTF-8#Description
-        // and https://www.ietf.org/rfc/rfc2279.txt
-        // and https://tools.ietf.org/html/rfc3629
-        var u = str.codePointAt(i);
-        if (u <= 0x7F) {
-          if (outIdx >= endIdx) break;
-          heap[outIdx++] = u;
-        } else if (u <= 0x7FF) {
-          if (outIdx + 1 >= endIdx) break;
-          heap[outIdx++] = 0xC0 | (u >> 6);
-          heap[outIdx++] = 0x80 | (u & 63);
-        } else if (u <= 0xFFFF) {
-          if (outIdx + 2 >= endIdx) break;
-          heap[outIdx++] = 0xE0 | (u >> 12);
-          heap[outIdx++] = 0x80 | ((u >> 6) & 63);
-          heap[outIdx++] = 0x80 | (u & 63);
-        } else {
-          if (outIdx + 3 >= endIdx) break;
-          heap[outIdx++] = 0xF0 | (u >> 18);
-          heap[outIdx++] = 0x80 | ((u >> 12) & 63);
-          heap[outIdx++] = 0x80 | ((u >> 6) & 63);
-          heap[outIdx++] = 0x80 | (u & 63);
-          // Gotcha: if codePoint is over 0xFFFF, it is represented as a surrogate pair in UTF-16.
-          // We need to manually skip over the second code unit for correct iteration.
-          i++;
-        }
+
+      byteArray = await FS_handledByPreloadPlugin(byteArray, fullname);
+      preFinish?.();
+      if (!dontCreateFile) {
+        FS_createDataFile(parent, name, byteArray, canRead, canWrite, canOwn);
       }
-      // Null-terminate the pointer to the buffer.
-      heap[outIdx] = 0;
-      return outIdx - startIdx;
-    };
-  /** @type {function(string, boolean=, number=)} */
+    } finally {
+      removeRunDependency(dep);
+    }
+  };
+var FS_createPreloadedFile = (parent, name, url, canRead = undefined, canWrite = undefined, onload = undefined, onerror = undefined, dontCreateFile = undefined, canOwn = undefined, preFinish = undefined) => {
+    FS_preloadFile(parent, name, url, canRead, canWrite, dontCreateFile, canOwn, preFinish).then(onload).catch(onerror);
+  };
+var lengthBytesUTF8 = (str) => {
+    var len = 0;
+    for (var i = 0; i < str.length; ++i) {
+      var u = str.codePointAt(i);
+      if (u <= 0x7F) {
+        len++;
+      } else if (u <= 0x7FF) {
+        len += 2;
+      } else if (u <= 0xFFFF) {
+        len += 3;
+      } else {
+        len += 4;
+        // Gotcha: if codePoint is over 0xFFFF, it is represented as a surrogate pair in UTF-16.
+        // We need to manually skip over the second code unit for correct iteration.
+        i++;
+      }
+    }
+    return len;
+  };
+var stringToUTF8Array = (str, heap, outIdx, maxBytesToWrite) => {
+    // Parameter maxBytesToWrite is not optional. Negative values, 0, null,
+    // undefined and false each don't write out any bytes.
+    if (!(maxBytesToWrite > 0))
+      return 0;
+
+    var startIdx = outIdx;
+    var endIdx = outIdx + maxBytesToWrite - 1; // -1 for string null terminator.
+    for (var i = 0; i < str.length; ++i) {
+      // For UTF8 byte structure, see http://en.wikipedia.org/wiki/UTF-8#Description
+      // and https://www.ietf.org/rfc/rfc2279.txt
+      // and https://tools.ietf.org/html/rfc3629
+      var u = str.codePointAt(i);
+      if (u <= 0x7F) {
+        if (outIdx >= endIdx) break;
+        heap[outIdx++] = u;
+      } else if (u <= 0x7FF) {
+        if (outIdx + 1 >= endIdx) break;
+        heap[outIdx++] = 0xC0 | (u >> 6);
+        heap[outIdx++] = 0x80 | (u & 63);
+      } else if (u <= 0xFFFF) {
+        if (outIdx + 2 >= endIdx) break;
+        heap[outIdx++] = 0xE0 | (u >> 12);
+        heap[outIdx++] = 0x80 | ((u >> 6) & 63);
+        heap[outIdx++] = 0x80 | (u & 63);
+      } else {
+        if (outIdx + 3 >= endIdx) break;
+        heap[outIdx++] = 0xF0 | (u >> 18);
+        heap[outIdx++] = 0x80 | ((u >> 12) & 63);
+        heap[outIdx++] = 0x80 | ((u >> 6) & 63);
+        heap[outIdx++] = 0x80 | (u & 63);
+        // Gotcha: if codePoint is over 0xFFFF, it is represented as a surrogate pair in UTF-16.
+        // We need to manually skip over the second code unit for correct iteration.
+        i++;
+      }
+    }
+    // Null-terminate the pointer to the buffer.
+    heap[outIdx] = 0;
+    return outIdx - startIdx;
+  };
+/** @type {function(string, boolean=, number=)} */
   var intArrayFromString = (stringy, dontAddNull, length) => {
       var len = length > 0 ? length : lengthBytesUTF8(stringy)+1;
       var u8array = new Array(len);
@@ -751,193 +764,73 @@ var UTF8Decoder = new TextDecoder();
       if (dontAddNull) u8array.length = numBytesWritten;
       return u8array;
     };
-  var FS_stdin_getChar = () => {
-      if (!FS_stdin_getChar_buffer.length) {
-        var result = null;
-        if (globalThis.window?.prompt) {
-          // Browser.
-          result = window.prompt('Input: ');  // returns null on cancel
-          if (result !== null) {
-            result += '\n';
-          }
-        } else
-        {}
-        if (!result) {
-          return null;
-        }
-        FS_stdin_getChar_buffer = intArrayFromString(result, true);
+  var FS_fileDataToTypedArray = (data) => {
+      if (typeof data === 'string') {
+        data = intArrayFromString(data, true);
       }
-      return FS_stdin_getChar_buffer.shift();
+      if (!data.subarray) {
+        data = new Uint8Array(data);
+      }
+      return data;
     };
-  var TTY = {
-  ttys:[],
-  init() {
-        // https://github.com/emscripten-core/emscripten/pull/1555
-        // if (ENVIRONMENT_IS_NODE) {
-        //   // currently, FS.init does not distinguish if process.stdin is a file or TTY
-        //   // device, it always assumes it's a TTY device. because of this, we're forcing
-        //   // process.stdin to UTF8 encoding to at least make stdin reading compatible
-        //   // with text files until FS.init can be refactored.
-        //   process.stdin.setEncoding('utf8');
-        // }
-      },
-  shutdown() {
-        // https://github.com/emscripten-core/emscripten/pull/1555
-        // if (ENVIRONMENT_IS_NODE) {
-        //   // inolen: any idea as to why node -e 'process.stdin.read()' wouldn't exit immediately (with process.stdin being a tty)?
-        //   // isaacs: because now it's reading from the stream, you've expressed interest in it, so that read() kicks off a _read() which creates a ReadReq operation
-        //   // inolen: I thought read() in that case was a synchronous operation that just grabbed some amount of buffered data if it exists?
-        //   // isaacs: it is. but it also triggers a _read() call, which calls readStart() on the handle
-        //   // isaacs: do process.stdin.pause() and i'd think it'd probably close the pending call
-        //   process.stdin.pause();
-        // }
-      },
-  register(dev, ops) {
-        TTY.ttys[dev] = { input: [], output: [], ops: ops };
-        FS.registerDevice(dev, TTY.stream_ops);
-      },
-  stream_ops:{
-  open(stream) {
-          var tty = TTY.ttys[stream.node.rdev];
-          if (!tty) {
-            throw new FS.ErrnoError(43);
-          }
-          stream.tty = tty;
-          stream.seekable = false;
-        },
-  close(stream) {
-          // flush any pending line data
-          stream.tty.ops.fsync(stream.tty);
-        },
-  fsync(stream) {
-          stream.tty.ops.fsync(stream.tty);
-        },
-  read(stream, buffer, offset, length, pos /* ignored */) {
-          if (!stream.tty || !stream.tty.ops.get_char) {
-            throw new FS.ErrnoError(60);
-          }
-          var bytesRead = 0;
-          for (var i = 0; i < length; i++) {
-            var result;
-            try {
-              result = stream.tty.ops.get_char(stream.tty);
-            } catch (e) {
-              throw new FS.ErrnoError(29);
-            }
-            if (result === undefined && !bytesRead) {
-              throw new FS.ErrnoError(6);
-            }
-            if (result === null || result === undefined) break;
-            bytesRead++;
-            buffer[offset+i] = result;
-            // We currently only support canonical mode (ICANON), where
-            // read(2) returns as soon as a line delimiter is read.
-            if (result === 10) break;
-          }
-          if (bytesRead) {
-            stream.node.atime = Date.now();
-          }
-          return bytesRead;
-        },
-  write(stream, buffer, offset, length, pos) {
-          if (!stream.tty || !stream.tty.ops.put_char) {
-            throw new FS.ErrnoError(60);
-          }
-          try {
-            for (var i = 0; i < length; i++) {
-              stream.tty.ops.put_char(stream.tty, buffer[offset+i]);
-            }
-          } catch (e) {
-            throw new FS.ErrnoError(29);
-          }
-          if (length) {
-            stream.node.mtime = stream.node.ctime = Date.now();
-          }
-          return i;
-        },
-  },
-  default_tty_ops:{
-  get_char(tty) {
-          return FS_stdin_getChar();
-        },
-  put_char(tty, val) {
-          if (val === null || val === 10) {
-            out(UTF8ArrayToString(tty.output));
-            tty.output = [];
-          } else {
-            if (val != 0) tty.output.push(val); // val == 0 would cut text output off in the middle.
-          }
-        },
-  fsync(tty) {
-          if (tty.output?.length > 0) {
-            out(UTF8ArrayToString(tty.output));
-            tty.output = [];
-          }
-        },
-  ioctl_tcgets(tty) {
-          // typical setting
-          return {
-            c_iflag: 25856,
-            c_oflag: 5,
-            c_cflag: 191,
-            c_lflag: 35387,
-            c_cc: [
-              0x03, 0x1c, 0x7f, 0x15, 0x04, 0x00, 0x01, 0x00, 0x11, 0x13, 0x1a, 0x00,
-              0x12, 0x0f, 0x17, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            ]
-          };
-        },
-  ioctl_tcsets(tty, optional_actions, data) {
-          // currently just ignore
-          return 0;
-        },
-  ioctl_tiocgwinsz(tty) {
-          return [24, 80];
-        },
-  },
-  default_tty1_ops:{
-  put_char(tty, val) {
-          if (val === null || val === 10) {
-            err(UTF8ArrayToString(tty.output));
-            tty.output = [];
-          } else {
-            if (val != 0) tty.output.push(val);
-          }
-        },
-  fsync(tty) {
-          if (tty.output?.length > 0) {
-            err(UTF8ArrayToString(tty.output));
-            tty.output = [];
-          }
-        },
-  },
-  };
-  
-  
-  /** @type {!Uint8Array} */
-  var HEAPU8;
-  var zeroMemory = (ptr, size) => HEAPU8.fill(0, ptr, ptr + size);
-  
+  const S_IRUGO = 292;
+  const S_IWUGO = 146;
+  const S_IXUGO = 73;
+  var FS_getMode = (canRead, canWrite) => {
+      var mode = 0;
+      if (canRead) mode |= S_IRUGO | S_IXUGO;
+      if (canWrite) mode |= S_IWUGO;
+      return mode;
+    };
+  const O_APPEND = 1024;
+  const O_CREAT = 64;
+  const O_RDONLY = 0;
+  const O_RDWR = 2;
+  const O_TRUNC = 512;
+  const O_WRONLY = 1;
+  var FS_modeStringToFlags = (str) => {
+      if (typeof str !== 'string') return str;
+      var flagModes = {
+        'r': O_RDONLY,
+        'r+': O_RDWR,
+        'w': O_TRUNC | O_CREAT | O_WRONLY,
+        'w+': O_TRUNC | O_CREAT | O_RDWR,
+        'a': O_APPEND | O_CREAT | O_WRONLY,
+        'a+': O_APPEND | O_CREAT | O_RDWR,
+      };
+      var flags = flagModes[str];
+      if (typeof flags === 'undefined') {
+        throw new Error(`Unknown file open mode: ${str}`);
+      }
+      return flags;
+    };
+  const MAP_PRIVATE = 2;
+  const SEEK_CUR = 1;
+  const SEEK_END = 2;
+  const S_IFDIR = 16384;
+  const S_IFLNK = 40960;
+  const S_IRWXUGO = 511;
   var alignMemory = (size, alignment) => {
       return Math.ceil(size / alignment) * alignment;
     };
+  /** @type {!Uint8Array} */
+  var HEAPU8;
+  var zeroMemory = (ptr, size) => HEAPU8.fill(0, ptr, ptr + size);
   var mmapAlloc = (size) => {
       size = alignMemory(size, 65536);
       var ptr = _emscripten_builtin_memalign(65536, size);
       if (ptr) zeroMemory(ptr, size);
       return ptr;
     };
-  
   var MEMFS = {
   ops_table:null,
   mount(mount) {
-        return MEMFS.createNode(null, '/', 16895, 0);
+        return MEMFS.createNode(null, '/', S_IFDIR | S_IRWXUGO, 0);
       },
-  createNode(parent, name, mode, dev) {
+  createNode(parent, name, mode, dev = undefined) {
         if (FS.isBlkdev(mode) || FS.isFIFO(mode)) {
           // not supported
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         MEMFS.ops_table ||= {
           dir: {
@@ -1027,7 +920,7 @@ var UTF8Decoder = new TextDecoder();
         // For small filesizes (<1MB), perform size*2 geometric increase, but for
         // large sizes, do a much more conservative size*1.125 increase to avoid
         // overshooting the allocation cap by a very large margin.
-        var CAPACITY_DOUBLING_MAX = 1024 * 1024;
+        const CAPACITY_DOUBLING_MAX = 1024 * 1024;
         newCapacity = Math.max(newCapacity, (prevCapacity * (prevCapacity < CAPACITY_DOUBLING_MAX ? 2.0 : 1.125)) >>> 0);
         if (prevCapacity) newCapacity = Math.max(newCapacity, 256); // At minimum allocate 256b for each file when expanding.
         var oldContents = MEMFS.getFileDataAsTypedArray(node);
@@ -1084,13 +977,13 @@ var UTF8Decoder = new TextDecoder();
           // This error may happen quite a bit. To avoid overhead we reuse it (and
           // suffer a lack of stack info).
           if (!MEMFS.doesNotExistError) {
-            MEMFS.doesNotExistError = new FS.ErrnoError(44);
+            MEMFS.doesNotExistError = new FS.ErrnoError(ENOENT);
             /** @suppress {checkTypes} */
             MEMFS.doesNotExistError.stack = '<generic error, no stack>';
           }
           throw MEMFS.doesNotExistError;
         },
-  mknod(parent, name, mode, dev) {
+  mknod(parent, name, mode, dev = undefined) {
           return MEMFS.createNode(parent, name, mode, dev);
         },
   rename(old_node, new_dir, new_name) {
@@ -1098,14 +991,11 @@ var UTF8Decoder = new TextDecoder();
           try {
             new_node = FS.lookupNode(new_dir, new_name);
           } catch (e) {}
-          if (new_node) {
-            if (FS.isDir(old_node.mode)) {
-              // if we're overwriting a directory at new_name, make sure it's empty.
-              for (var i in new_node.contents) {
-                throw new FS.ErrnoError(55);
-              }
+          if (new_node && FS.isDir(old_node.mode)) {
+            // if we're overwriting a directory at new_name, make sure it's empty.
+            for (var i in new_node.contents) {
+              throw new FS.ErrnoError(ENOTEMPTY);
             }
-            FS.hashRemoveNode(new_node);
           }
           // do the internal rewiring
           delete old_node.parent.contents[old_node.name];
@@ -1120,7 +1010,7 @@ var UTF8Decoder = new TextDecoder();
   rmdir(parent, name) {
           var node = FS.lookupNode(parent, name);
           for (var i in node.contents) {
-            throw new FS.ErrnoError(55);
+            throw new FS.ErrnoError(ENOTEMPTY);
           }
           delete parent.contents[name];
           parent.ctime = parent.mtime = Date.now();
@@ -1129,13 +1019,13 @@ var UTF8Decoder = new TextDecoder();
           return ['.', '..', ...Object.keys(node.contents)];
         },
   symlink(parent, newname, oldpath) {
-          var node = MEMFS.createNode(parent, newname, 0o777 | 40960, 0);
+          var node = MEMFS.createNode(parent, newname, S_IRWXUGO | S_IFLNK, 0);
           node.link = oldpath;
           return node;
         },
   readlink(node) {
           if (!FS.isLink(node.mode)) {
-            throw new FS.ErrnoError(28);
+            throw new FS.ErrnoError(EINVAL);
           }
           return node.link;
         },
@@ -1177,27 +1067,27 @@ var UTF8Decoder = new TextDecoder();
         },
   llseek(stream, offset, whence) {
           var position = offset;
-          if (whence === 1) {
+          if (whence === SEEK_CUR) {
             position += stream.position;
-          } else if (whence === 2) {
+          } else if (whence === SEEK_END) {
             if (FS.isFile(stream.node.mode)) {
               position += stream.node.usedBytes;
             }
           }
           if (position < 0) {
-            throw new FS.ErrnoError(28);
+            throw new FS.ErrnoError(EINVAL);
           }
           return position;
         },
   mmap(stream, length, position, prot, flags) {
           if (!FS.isFile(stream.node.mode)) {
-            throw new FS.ErrnoError(43);
+            throw new FS.ErrnoError(ENODEV);
           }
           var ptr;
           var allocated;
           var contents = stream.node.contents;
           // Only make a new copy when MAP_PRIVATE is specified.
-          if (!(flags & 2) && contents.buffer === HEAP8.buffer) {
+          if (!(flags & MAP_PRIVATE) && contents.buffer === HEAP8.buffer) {
             // We can't emulate MAP_SHARED when the file is not backed by the
             // buffer we're mapping to (e.g. the HEAP buffer).
             allocated = false;
@@ -1206,7 +1096,7 @@ var UTF8Decoder = new TextDecoder();
             allocated = true;
             ptr = mmapAlloc(length);
             if (!ptr) {
-              throw new FS.ErrnoError(48);
+              throw new FS.ErrnoError(ENOMEM);
             }
             if (contents) {
               // Try to avoid unnecessary slices.
@@ -1214,7 +1104,7 @@ var UTF8Decoder = new TextDecoder();
                 if (contents.subarray) {
                   contents = contents.subarray(position, position + length);
                 } else {
-                  contents = Array.prototype.slice.call(contents, position, position + length);
+                  contents = contents.slice(position, position + length);
                 }
               }
               HEAP8.set(contents, ptr);
@@ -1229,122 +1119,245 @@ var UTF8Decoder = new TextDecoder();
         },
   },
   };
-  
-  var FS_modeStringToFlags = (str) => {
-      if (typeof str != 'string') return str;
-      var flagModes = {
-        'r': 0,
-        'r+': 2,
-        'w': 512 | 64 | 1,
-        'w+': 512 | 64 | 2,
-        'a': 1024 | 64 | 1,
-        'a+': 1024 | 64 | 2,
-      };
-      var flags = flagModes[str];
-      if (typeof flags == 'undefined') {
-        throw new Error(`Unknown file open mode: ${str}`);
-      }
-      return flags;
-    };
-  
-  var FS_fileDataToTypedArray = (data) => {
-      if (typeof data == 'string') {
-        data = intArrayFromString(data, true);
-      }
-      if (!data.subarray) {
-        data = new Uint8Array(data);
-      }
-      return data;
-    };
-  
-  var FS_getMode = (canRead, canWrite) => {
-      var mode = 0;
-      if (canRead) mode |= 292 | 73;
-      if (canWrite) mode |= 146;
-      return mode;
-    };
-  
-  
-  var asyncLoad = async (url) => {
-      var arrayBuffer = await readAsync(url);
-      return new Uint8Array(arrayBuffer);
-    };
-  
-  
-  var FS_createDataFile = (...args) => FS.createDataFile(...args);
-  
-  var getUniqueRunDependency = (id) => {
-      return id;
-    };
-  
-  var dependenciesPromise = null;
-  var resolveRunDependencies = async () => dependenciesPromise;
-  var runDependencies = 0;
-  
-  
-  var dependenciesPromiseResolve = null;
-  var removeRunDependency = (id) => {
-      runDependencies--;
-  
-      Module['monitorRunDependencies']?.(runDependencies);
-  
-      if (!runDependencies) {
-        dependenciesPromiseResolve();
-      }
-    };
-  
-  
-  var addRunDependency = (id) => {
-      if (!runDependencies) {
-        dependenciesPromise = new Promise((resolve) => dependenciesPromiseResolve = resolve);
-      }
-      runDependencies++;
-  
-      Module['monitorRunDependencies']?.(runDependencies);
-  
-    };
-  
-  
-  var preloadPlugins = [];
-  var FS_handledByPreloadPlugin = async (byteArray, fullname) => {
-      // Ensure plugins are ready.
-      if (typeof Browser != 'undefined') Browser.init();
-  
-      for (var plugin of preloadPlugins) {
-        if (plugin['canHandle'](fullname)) {
-          return plugin['handle'](byteArray, fullname);
+  const NAME_MAX = 255;
+  const O_ACCMODE = 2097155;
+  const O_DIRECTORY = 65536;
+  const O_EXCL = 128;
+  const O_NOFOLLOW = 131072;
+  const POLLNVAL = 32;
+  const PROT_WRITE = 2;
+  const SEEK_SET = 0;
+  const SYMLOOP_MAX = 40;
+  const S_IALLUGO = 4095;
+  const S_IFBLK = 24576;
+  const S_IFCHR = 8192;
+  const S_IFIFO = 4096;
+  const S_IFMT = 61440;
+  const S_IFREG = 32768;
+  const S_IFSOCK = 49152;
+  const S_ISVTX = 512;
+  const B38400 = 15;
+  const CREAD = 128;
+  const CSIZE = 48;
+  const ECHO = 8;
+  const ECHOCTL = 512;
+  const ECHOE = 16;
+  const ECHOK = 32;
+  const ECHOKE = 2048;
+  const ENXIO = 60;
+  var FS_stdin_getChar_buffer = [];
+  var FS_stdin_getChar = () => {
+      if (!FS_stdin_getChar_buffer.length) {
+        var result = null;
+        if (globalThis.window?.prompt) {
+          // Browser.
+          result = window.prompt('Input: ');  // returns null on cancel
+          if (result !== null) {
+            result += '\n';
+          }
+        } else
+        {}
+        if (!result) {
+          return null;
         }
+        FS_stdin_getChar_buffer = intArrayFromString(result, true);
       }
-      // If no plugin handled this file then return the original/unmodified
-      // byteArray.
-      return byteArray;
+      return FS_stdin_getChar_buffer.shift();
     };
-  var FS_preloadFile = async (parent, name, url, canRead, canWrite, dontCreateFile, canOwn, preFinish) => {
-      // TODO we should allow people to just pass in a complete filename instead
-      // of parent and name being that we just join them anyways
-      var fullname = name ? PATH_FS.resolve(PATH.join2(parent, name)) : parent;
-      var dep = getUniqueRunDependency(`cp ${fullname}`); // might have several active requests for the same fullname
-      addRunDependency(dep);
+  const ICANON = 2;
+  const ICRNL = 256;
+  const IEXTEN = 32768;
+  const IMAXBEL = 8192;
+  const ISIG = 1;
+  const IUTF8 = 16384;
+  const IXON = 1024;
+  const ONLCR = 4;
+  const OPOST = 1;
+  var UTF8Decoder = new TextDecoder();
   
-      try {
-        var byteArray = url;
-        if (typeof url == 'string') {
-          byteArray = await asyncLoad(url);
-        }
-  
-        byteArray = await FS_handledByPreloadPlugin(byteArray, fullname);
-        preFinish?.();
-        if (!dontCreateFile) {
-          FS_createDataFile(parent, name, byteArray, canRead, canWrite, canOwn);
-        }
-      } finally {
-        removeRunDependency(dep);
-      }
+    /**
+   * heapOrArray is either a regular array, or a JavaScript typed array view.
+   * @param {number} idx
+   * @param {number=} maxBytesToRead
+   * @param {boolean=} ignoreNul
+   * @return {number}
+   */
+  var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
+      var maxIdx = idx + maxBytesToRead;
+      if (ignoreNul) return maxIdx;
+      // TextDecoder needs to know the byte length in advance, it doesn't stop on
+      // null terminator by itself.
+      // As a tiny code save trick, compare idx against maxIdx using a negation,
+      // so that maxBytesToRead=undefined/NaN means Infinity.
+      while (heapOrArray[idx] && !(idx >= maxIdx)) ++idx;
+      return idx;
     };
-  var FS_createPreloadedFile = (parent, name, url, canRead, canWrite, onload, onerror, dontCreateFile, canOwn, preFinish) => {
-      FS_preloadFile(parent, name, url, canRead, canWrite, dontCreateFile, canOwn, preFinish).then(onload).catch(onerror);
-    };
   
+    /**
+   * Given a pointer 'idx' to a null-terminated UTF8-encoded string in the given
+   * array that contains uint8 values, returns a copy of that string as a
+   * Javascript String object.
+   * heapOrArray is either a regular array, or a JavaScript typed array view.
+   * @param {number=} idx
+   * @param {number=} maxBytesToRead
+   * @param {boolean=} ignoreNul - If true, the function will not stop on a NUL character.
+   * @return {string}
+   */
+  var UTF8ArrayToString = (heapOrArray, idx = 0, maxBytesToRead, ignoreNul) => {
+  
+      var endPtr = findStringEnd(heapOrArray, idx, maxBytesToRead, ignoreNul);
+  
+      return UTF8Decoder.decode(heapOrArray.buffer ? heapOrArray.subarray(idx, endPtr) : new Uint8Array(heapOrArray.slice(idx, endPtr)));
+    };
+  var TTY = {
+  ttys:[],
+  init() {
+        // https://github.com/emscripten-core/emscripten/pull/1555
+        // if (ENVIRONMENT_IS_NODE) {
+        //   // currently, FS.init does not distinguish if process.stdin is a file or TTY
+        //   // device, it always assumes it's a TTY device. because of this, we're forcing
+        //   // process.stdin to UTF8 encoding to at least make stdin reading compatible
+        //   // with text files until FS.init can be refactored.
+        //   process.stdin.setEncoding('utf8');
+        // }
+      },
+  shutdown() {
+        // https://github.com/emscripten-core/emscripten/pull/1555
+        // if (ENVIRONMENT_IS_NODE) {
+        //   // inolen: any idea as to why node -e 'process.stdin.read()' wouldn't exit immediately (with process.stdin being a tty)?
+        //   // isaacs: because now it's reading from the stream, you've expressed interest in it, so that read() kicks off a _read() which creates a ReadReq operation
+        //   // inolen: I thought read() in that case was a synchronous operation that just grabbed some amount of buffered data if it exists?
+        //   // isaacs: it is. but it also triggers a _read() call, which calls readStart() on the handle
+        //   // isaacs: do process.stdin.pause() and i'd think it'd probably close the pending call
+        //   process.stdin.pause();
+        // }
+      },
+  register(dev, ops) {
+        TTY.ttys[dev] = { input: [], output: [], ops: ops };
+        FS.registerDevice(dev, TTY.stream_ops);
+      },
+  stream_ops:{
+  open(stream) {
+          var tty = TTY.ttys[stream.node.rdev];
+          if (!tty) {
+            throw new FS.ErrnoError(ENODEV);
+          }
+          stream.tty = tty;
+          stream.seekable = false;
+        },
+  close(stream) {
+          // flush any pending line data
+          stream.tty.ops.fsync(stream.tty);
+        },
+  fsync(stream) {
+          stream.tty.ops.fsync(stream.tty);
+        },
+  read(stream, buffer, offset, length, pos /* ignored */) {
+          if (!stream.tty || !stream.tty.ops.get_char) {
+            throw new FS.ErrnoError(ENXIO);
+          }
+          var bytesRead = 0;
+          for (var i = 0; i < length; i++) {
+            var result;
+            try {
+              result = stream.tty.ops.get_char(stream.tty);
+            } catch (e) {
+              throw new FS.ErrnoError(EIO);
+            }
+            if (result === undefined && !bytesRead) {
+              throw new FS.ErrnoError(EAGAIN);
+            }
+            if (result === null || result === undefined) break;
+            bytesRead++;
+            buffer[offset+i] = result;
+            // We currently only support canonical mode (ICANON), where
+            // read(2) returns as soon as a line delimiter is read.
+            if (result === 10) break;
+          }
+          if (bytesRead) {
+            stream.node.atime = Date.now();
+          }
+          return bytesRead;
+        },
+  write(stream, buffer, offset, length, pos) {
+          if (!stream.tty || !stream.tty.ops.put_char) {
+            throw new FS.ErrnoError(ENXIO);
+          }
+          try {
+            for (var i = 0; i < length; i++) {
+              stream.tty.ops.put_char(stream.tty, buffer[offset+i]);
+            }
+          } catch (e) {
+            throw new FS.ErrnoError(EIO);
+          }
+          if (length) {
+            stream.node.mtime = stream.node.ctime = Date.now();
+          }
+          return i;
+        },
+  },
+  default_tty_ops:{
+  get_char(tty) {
+          return FS_stdin_getChar();
+        },
+  put_char(tty, val) {
+          if (val === null || val === 10) {
+            out(UTF8ArrayToString(tty.output));
+            tty.output = [];
+          } else {
+            if (val != 0) tty.output.push(val); // val == 0 would cut text output off in the middle.
+          }
+        },
+  fsync(tty) {
+          if (tty.output?.length > 0) {
+            out(UTF8ArrayToString(tty.output));
+            tty.output = [];
+          }
+        },
+  ioctl_tcgets(tty) {
+          // typical setting
+          return {
+            c_iflag: ICRNL | IXON | IMAXBEL | IUTF8,
+            c_oflag: OPOST | ONLCR,
+            c_cflag: B38400 | CSIZE | CREAD,
+            c_lflag: ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN,
+            c_cc: [
+              0x03, 0x1c, 0x7f, 0x15, 0x04, 0x00, 0x01, 0x00, 0x11, 0x13, 0x1a, 0x00,
+              0x12, 0x0f, 0x17, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ]
+          };
+        },
+  ioctl_tcsets(tty, optional_actions, data) {
+          // currently just ignore
+          return 0;
+        },
+  ioctl_tiocgwinsz(tty) {
+          return [24, 80];
+        },
+  },
+  default_tty1_ops:{
+  put_char(tty, val) {
+          if (val === null || val === 10) {
+            err(UTF8ArrayToString(tty.output));
+            tty.output = [];
+          } else {
+            if (val != 0) tty.output.push(val);
+          }
+        },
+  fsync(tty) {
+          if (tty.output?.length > 0) {
+            err(UTF8ArrayToString(tty.output));
+            tty.output = [];
+          }
+        },
+  },
+  };
+  var initRandomFill = () => {
+  
+      return (view) => (crypto.getRandomValues(view), 0);
+    };
+  var randomFill = (view) => (randomFill = initRandomFill())(view);
   var FS = {
   root:null,
   mounts:[],
@@ -1352,11 +1365,10 @@ var UTF8Decoder = new TextDecoder();
   },
   streams:[],
   nextInode:1,
-  nameTable:null,
+  nameTable:[],
   currentPath:"/",
   initialized:false,
   ignorePermissions:true,
-  filesystems:null,
   syncFSRequests:0,
   ErrnoError:class {
         name = 'ErrnoError';
@@ -1379,13 +1391,13 @@ var UTF8Decoder = new TextDecoder();
           this.node = val;
         }
         get isRead() {
-          return (this.flags & 2097155) !== 1;
+          return (this.flags & O_ACCMODE) !== O_WRONLY;
         }
         get isWrite() {
-          return (this.flags & 2097155) !== 0;
+          return (this.flags & O_ACCMODE) !== O_RDONLY;
         }
         get isAppend() {
-          return (this.flags & 1024);
+          return (this.flags & O_APPEND);
         }
         get flags() {
           return this.shared.flags;
@@ -1403,8 +1415,8 @@ var UTF8Decoder = new TextDecoder();
   FSNode:class {
         node_ops = {};
         stream_ops = {};
-        readMode = 292 | 73;
-        writeMode = 146;
+        readMode = S_IRUGO | S_IXUGO;
+        writeMode = S_IWUGO;
         mounted = null;
         constructor(parent, name, mode, rdev) {
           if (!parent) {
@@ -1481,7 +1493,7 @@ var UTF8Decoder = new TextDecoder();
       },
   lookupPath(path, opts = {}) {
         if (!path) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         opts.follow_mount ??= true
   
@@ -1490,7 +1502,7 @@ var UTF8Decoder = new TextDecoder();
         }
   
         // limit max consecutive symlinks to SYMLOOP_MAX.
-        linkloop: for (var nlinks = 0; nlinks < 40; nlinks++) {
+        linkloop: for (var nlinks = 0; nlinks < SYMLOOP_MAX; nlinks++) {
           // split the absolute path
           var parts = path.split('/').filter((p) => !!p);
   
@@ -1530,7 +1542,7 @@ var UTF8Decoder = new TextDecoder();
               // if noent_okay is true, suppress a ENOENT in the last component
               // and return an object with an undefined node. This is needed for
               // resolving symlinks in the path when creating a file.
-              if ((e?.errno === 44) && islast && opts.noent_okay) {
+              if ((e?.errno === ENOENT) && islast && opts.noent_okay) {
                 return { path: current_path };
               }
               throw e;
@@ -1545,7 +1557,7 @@ var UTF8Decoder = new TextDecoder();
             // setting opts.follow = true will override this behavior.
             if (FS.isLink(current.mode) && (!islast || opts.follow)) {
               if (!current.node_ops.readlink) {
-                throw new FS.ErrnoError(52);
+                throw new FS.ErrnoError(ENOSYS);
               }
               var link = current.node_ops.readlink(current);
               if (!PATH.isAbs(link)) {
@@ -1557,7 +1569,7 @@ var UTF8Decoder = new TextDecoder();
           }
           return { path: current_path, node: current };
         }
-        throw new FS.ErrnoError(32);
+        throw new FS.ErrnoError(ELOOP);
       },
   getPath(node) {
         var path;
@@ -1614,7 +1626,7 @@ var UTF8Decoder = new TextDecoder();
         // if we failed to find it in the cache, call into the VFS
         return FS.lookup(parent, name);
       },
-  createNode(parent, name, mode, rdev) {
+  createNode(parent, name, mode, rdev = undefined) {
         var node = new FS.FSNode(parent, name, mode, rdev);
   
         FS.hashAddNode(node);
@@ -1631,29 +1643,29 @@ var UTF8Decoder = new TextDecoder();
         return !!node.mounted;
       },
   isFile(mode) {
-        return (mode & 61440) === 32768;
+        return (mode & S_IFMT) === S_IFREG;
       },
   isDir(mode) {
-        return (mode & 61440) === 16384;
+        return (mode & S_IFMT) === S_IFDIR;
       },
   isLink(mode) {
-        return (mode & 61440) === 40960;
+        return (mode & S_IFMT) === S_IFLNK;
       },
   isChrdev(mode) {
-        return (mode & 61440) === 8192;
+        return (mode & S_IFMT) === S_IFCHR;
       },
   isBlkdev(mode) {
-        return (mode & 61440) === 24576;
+        return (mode & S_IFMT) === S_IFBLK;
       },
   isFIFO(mode) {
-        return (mode & 61440) === 4096;
+        return (mode & S_IFMT) === S_IFIFO;
       },
   isSocket(mode) {
-        return (mode & 49152) === 49152;
+        return (mode & S_IFSOCK) === S_IFSOCK;
       },
   flagsToPermissionString(flag) {
         var perms = ['r', 'w', 'rw'][flag & 3];
-        if ((flag & 512)) {
+        if ((flag & O_TRUNC)) {
           perms += 'w';
         }
         return perms;
@@ -1663,31 +1675,31 @@ var UTF8Decoder = new TextDecoder();
           return 0;
         }
         // return 0 if any user, group or owner bits are set.
-        if (perms.includes('r') && !(node.mode & 292)) {
-          return 2;
+        if (perms.includes('r') && !(node.mode & S_IRUGO)) {
+          return EACCES;
         }
-        if (perms.includes('w') && !(node.mode & 146)) {
-          return 2;
+        if (perms.includes('w') && !(node.mode & S_IWUGO)) {
+          return EACCES;
         }
-        if (perms.includes('x') && !(node.mode & 73)) {
-          return 2;
+        if (perms.includes('x') && !(node.mode & S_IXUGO)) {
+          return EACCES;
         }
         return 0;
       },
   mayLookup(dir) {
-        if (!FS.isDir(dir.mode)) return 54;
+        if (!FS.isDir(dir.mode)) return ENOTDIR;
         var errCode = FS.nodePermissions(dir, 'x');
         if (errCode) return errCode;
-        if (!dir.node_ops.lookup) return 2;
+        if (!dir.node_ops.lookup) return EACCES;
         return 0;
       },
   mayCreate(dir, name) {
         if (!FS.isDir(dir.mode)) {
-          return 54;
+          return ENOTDIR;
         }
         try {
           var node = FS.lookupNode(dir, name);
-          return 20;
+          return EEXIST;
         } catch (e) {
         }
         return FS.nodePermissions(dir, 'wx');
@@ -1705,29 +1717,29 @@ var UTF8Decoder = new TextDecoder();
         }
         if (isdir) {
           if (!FS.isDir(node.mode)) {
-            return 54;
+            return ENOTDIR;
           }
           if (FS.isRoot(node) || FS.getPath(node) === FS.cwd()) {
-            return 10;
+            return EBUSY;
           }
         } else if (FS.isDir(node.mode)) {
-          return 31;
+          return EISDIR;
         }
         return 0;
       },
   mayOpen(node, flags) {
         if (!node) {
-          return 44;
+          return ENOENT;
         }
         if (FS.isLink(node.mode)) {
-          return 32;
+          return ELOOP;
         }
         var mode = FS.flagsToPermissionString(flags);
         if (FS.isDir(node.mode)) {
           // opening for write
           // TODO: check for O_SEARCH? (== search for dir only)
-          if (mode !== 'r' || (flags & (512 | 64))) {
-            return 31;
+          if (mode !== 'r' || (flags & (O_TRUNC | O_CREAT))) {
+            return EISDIR;
           }
         }
         return FS.nodePermissions(node, mode);
@@ -1738,19 +1750,18 @@ var UTF8Decoder = new TextDecoder();
         }
         return op;
       },
-  MAX_OPEN_FDS:4096,
   nextfd() {
-        for (var fd = 0; fd <= FS.MAX_OPEN_FDS; fd++) {
+        for (var fd = 0; fd <= FS_MAX_OPEN_FDS; fd++) {
           if (!FS.streams[fd]) {
             return fd;
           }
         }
-        throw new FS.ErrnoError(33);
+        throw new FS.ErrnoError(EMFILE);
       },
   getStreamChecked(fd) {
         var stream = FS.getStream(fd);
         if (!stream) {
-          throw new FS.ErrnoError(8);
+          throw new FS.ErrnoError(EBADF);
         }
         return stream;
       },
@@ -1778,12 +1789,12 @@ var UTF8Decoder = new TextDecoder();
         var setattr = stream?.stream_ops.setattr;
         var arg = setattr ? stream : node;
         setattr ??= node.node_ops.setattr;
-        FS.checkOpExists(setattr, 63)
+        FS.checkOpExists(setattr, EPERM)
         try {
           setattr(arg, attr);
         } catch (e) {
           if (e instanceof RangeError) {
-            throw new FS.ErrnoError(22);
+            throw new FS.ErrnoError(EFBIG);
           }
           throw e;
         }
@@ -1797,7 +1808,7 @@ var UTF8Decoder = new TextDecoder();
           stream.stream_ops.open?.(stream);
         },
   llseek() {
-          throw new FS.ErrnoError(70);
+          throw new FS.ErrnoError(ESPIPE);
         },
   },
   major:(dev) => ((dev) >> 8),
@@ -1822,7 +1833,7 @@ var UTF8Decoder = new TextDecoder();
         return mounts;
       },
   syncfs(populate, callback) {
-        if (typeof populate == 'function') {
+        if (typeof populate === 'function') {
           callback = populate;
           populate = false;
         }
@@ -1869,7 +1880,7 @@ var UTF8Decoder = new TextDecoder();
         var node;
   
         if (root && FS.root) {
-          throw new FS.ErrnoError(10);
+          throw new FS.ErrnoError(EBUSY);
         } else if (!root && !pseudo) {
           var lookup = FS.lookupPath(mountpoint, { follow_mount: false });
   
@@ -1877,11 +1888,11 @@ var UTF8Decoder = new TextDecoder();
           node = lookup.node;
   
           if (FS.isMountpoint(node)) {
-            throw new FS.ErrnoError(10);
+            throw new FS.ErrnoError(EBUSY);
           }
   
           if (!FS.isDir(node.mode)) {
-            throw new FS.ErrnoError(54);
+            throw new FS.ErrnoError(ENOTDIR);
           }
         }
   
@@ -1915,7 +1926,7 @@ var UTF8Decoder = new TextDecoder();
         var lookup = FS.lookupPath(mountpoint, { follow_mount: false });
   
         if (!FS.isMountpoint(lookup.node)) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
   
         // destroy the nodes for this mount, and all its child mounts
@@ -1950,17 +1961,17 @@ var UTF8Decoder = new TextDecoder();
         var parent = lookup.node;
         var name = PATH.basename(path);
         if (!name) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         if (name === '.' || name === '..') {
-          throw new FS.ErrnoError(20);
+          throw new FS.ErrnoError(EEXIST);
         }
         var errCode = FS.mayCreate(parent, name);
         if (errCode) {
           throw new FS.ErrnoError(errCode);
         }
         if (!parent.node_ops.mknod) {
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         return parent.node_ops.mknod(parent, name, mode, dev);
       },
@@ -1987,7 +1998,7 @@ var UTF8Decoder = new TextDecoder();
           ffree: FS.nextInode - 1,
           fsid: 42,
           flags: 2,
-          namelen: 255,
+          namelen: NAME_MAX,
         };
   
         if (node.node_ops.statfs) {
@@ -1995,17 +2006,17 @@ var UTF8Decoder = new TextDecoder();
         }
         return rtn;
       },
-  create(path, mode = 0o666) {
-        mode &= 4095;
-        mode |= 32768;
+  create(path, mode = S_IRUGO | S_IWUGO) {
+        mode &= S_IALLUGO;
+        mode |= S_IFREG;
         return FS.mknod(path, mode, 0);
       },
-  mkdir(path, mode = 0o777) {
-        mode &= 511 | 512;
-        mode |= 16384;
+  mkdir(path, mode = S_IRWXUGO) {
+        mode &= S_IRWXUGO | S_ISVTX;
+        mode |= S_IFDIR;
         return FS.mknod(path, mode, 0);
       },
-  mkdirTree(path, mode) {
+  mkdirTree(path, mode = S_IRWXUGO) {
         var dirs = path.split('/');
         var d = '';
         for (var dir of dirs) {
@@ -2015,26 +2026,26 @@ var UTF8Decoder = new TextDecoder();
           try {
             FS.mkdir(d, mode);
           } catch(e) {
-            if (e.errno != 20) throw e;
+            if (e.errno != EEXIST) throw e;
           }
         }
       },
-  mkdev(path, mode, dev) {
-        if (typeof dev == 'undefined') {
+  mkdev(path, mode, dev = undefined) {
+        if (typeof dev === 'undefined') {
           dev = mode;
-          mode = 0o666;
+          mode = S_IRUGO | S_IWUGO;
         }
-        mode |= 8192;
+        mode |= S_IFCHR;
         return FS.mknod(path, mode, dev);
       },
   symlink(oldpath, newpath) {
         if (!PATH_FS.resolve(oldpath)) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         var lookup = FS.lookupPath(newpath, { parent: true });
         var parent = lookup.node;
         if (!parent) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         var newname = PATH.basename(newpath);
         var errCode = FS.mayCreate(parent, newname);
@@ -2042,7 +2053,7 @@ var UTF8Decoder = new TextDecoder();
           throw new FS.ErrnoError(errCode);
         }
         if (!parent.node_ops.symlink) {
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         return parent.node_ops.symlink(parent, newname, oldpath);
       },
@@ -2050,7 +2061,7 @@ var UTF8Decoder = new TextDecoder();
         var lookup = FS.lookupPath(newpath, { parent: true });
         var parent = lookup.node;
         if (!parent) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         var newname = PATH.basename(newpath);
         var errCode = FS.mayCreate(parent, newname);
@@ -2061,7 +2072,7 @@ var UTF8Decoder = new TextDecoder();
         // `link` node op (e.g. NODERAWFS backed by the host). NODEFS omits it:
         // a host hardlink cannot be confined to the mount root.
         if (!parent.node_ops.link) {
-          throw new FS.ErrnoError(34);
+          throw new FS.ErrnoError(EMLINK);
         }
         return parent.node_ops.link(parent, newname, oldpath, flags);
       },
@@ -2079,22 +2090,22 @@ var UTF8Decoder = new TextDecoder();
         lookup = FS.lookupPath(new_path, { parent: true });
         new_dir = lookup.node;
   
-        if (!old_dir || !new_dir) throw new FS.ErrnoError(44);
+        if (!old_dir || !new_dir) throw new FS.ErrnoError(ENOENT);
         // need to be part of the same mount
         if (old_dir.mount !== new_dir.mount) {
-          throw new FS.ErrnoError(75);
+          throw new FS.ErrnoError(EXDEV);
         }
         // source must exist
         var old_node = FS.lookupNode(old_dir, old_name);
         // old path should not be an ancestor of the new path
         var relative = PATH_FS.relative(old_path, new_dirname);
         if (relative.charAt(0) !== '.') {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         // new path should not be an ancestor of the old path
         relative = PATH_FS.relative(new_path, old_dirname);
         if (relative.charAt(0) !== '.') {
-          throw new FS.ErrnoError(55);
+          throw new FS.ErrnoError(ENOTEMPTY);
         }
         // see if the new path already exists
         var new_node;
@@ -2122,10 +2133,10 @@ var UTF8Decoder = new TextDecoder();
           throw new FS.ErrnoError(errCode);
         }
         if (!old_dir.node_ops.rename) {
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         if (FS.isMountpoint(old_node) || (new_node && FS.isMountpoint(new_node))) {
-          throw new FS.ErrnoError(10);
+          throw new FS.ErrnoError(EBUSY);
         }
         // if we are going to change the parent, check write permissions
         if (new_dir !== old_dir) {
@@ -2139,6 +2150,11 @@ var UTF8Decoder = new TextDecoder();
         // do the underlying fs rename
         try {
           old_dir.node_ops.rename(old_node, new_dir, new_name);
+          // The replaced node is stale now. Evict it only after the rename
+          // succeeded: backends like NODEFS report node.id as st_ino.
+          if (new_node) {
+            FS.hashRemoveNode(new_node);
+          }
           // update old node (we do this here to avoid each backend
           // needing to)
           old_node.parent = new_dir;
@@ -2160,10 +2176,10 @@ var UTF8Decoder = new TextDecoder();
           throw new FS.ErrnoError(errCode);
         }
         if (!parent.node_ops.rmdir) {
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         if (FS.isMountpoint(node)) {
-          throw new FS.ErrnoError(10);
+          throw new FS.ErrnoError(EBUSY);
         }
         parent.node_ops.rmdir(parent, name);
         FS.destroyNode(node);
@@ -2171,14 +2187,14 @@ var UTF8Decoder = new TextDecoder();
   readdir(path) {
         var lookup = FS.lookupPath(path, { follow: true });
         var node = lookup.node;
-        var readdir = FS.checkOpExists(node.node_ops.readdir, 54);
+        var readdir = FS.checkOpExists(node.node_ops.readdir, ENOTDIR);
         return readdir(node);
       },
   unlink(path) {
         var lookup = FS.lookupPath(path, { parent: true });
         var parent = lookup.node;
         if (!parent) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         var name = PATH.basename(path);
         var node = FS.lookupNode(parent, name);
@@ -2190,10 +2206,10 @@ var UTF8Decoder = new TextDecoder();
           throw new FS.ErrnoError(errCode);
         }
         if (!parent.node_ops.unlink) {
-          throw new FS.ErrnoError(63);
+          throw new FS.ErrnoError(EPERM);
         }
         if (FS.isMountpoint(node)) {
-          throw new FS.ErrnoError(10);
+          throw new FS.ErrnoError(EBUSY);
         }
         parent.node_ops.unlink(parent, name);
         FS.destroyNode(node);
@@ -2202,17 +2218,17 @@ var UTF8Decoder = new TextDecoder();
         var lookup = FS.lookupPath(path);
         var link = lookup.node;
         if (!link) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         if (!link.node_ops.readlink) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         return link.node_ops.readlink(link);
       },
-  stat(path, dontFollow) {
+  stat(path, dontFollow = false) {
         var lookup = FS.lookupPath(path, { follow: !dontFollow });
         var node = lookup.node;
-        var getattr = FS.checkOpExists(node.node_ops.getattr, 63);
+        var getattr = FS.checkOpExists(node.node_ops.getattr, EPERM);
         return getattr(node);
       },
   fstat(fd) {
@@ -2221,22 +2237,22 @@ var UTF8Decoder = new TextDecoder();
         var getattr = stream.stream_ops.getattr;
         var arg = getattr ? stream : node;
         getattr ??= node.node_ops.getattr;
-        FS.checkOpExists(getattr, 63)
+        FS.checkOpExists(getattr, EPERM)
         return getattr(arg);
       },
   lstat(path) {
         return FS.stat(path, true);
       },
-  doChmod(stream, node, mode, dontFollow) {
+  doChmod(stream, node, mode, dontFollow = false) {
         FS.doSetAttr(stream, node, {
-          mode: (mode & 4095) | (node.mode & ~4095),
+          mode: (mode & S_IALLUGO) | (node.mode & ~S_IALLUGO),
           ctime: Date.now(),
           dontFollow
         });
       },
-  chmod(path, mode, dontFollow) {
+  chmod(path, mode, dontFollow = false) {
         var node;
-        if (typeof path == 'string') {
+        if (typeof path === 'string') {
           var lookup = FS.lookupPath(path, { follow: !dontFollow });
           node = lookup.node;
         } else {
@@ -2251,16 +2267,16 @@ var UTF8Decoder = new TextDecoder();
         var stream = FS.getStreamChecked(fd);
         FS.doChmod(stream, stream.node, mode, false);
       },
-  doChown(stream, node, dontFollow) {
+  doChown(stream, node, dontFollow = false) {
         FS.doSetAttr(stream, node, {
           timestamp: Date.now(),
           dontFollow
           // we ignore the uid / gid for now
         });
       },
-  chown(path, uid, gid, dontFollow) {
+  chown(path, uid, gid, dontFollow = false) {
         var node;
-        if (typeof path == 'string') {
+        if (typeof path === 'string') {
           var lookup = FS.lookupPath(path, { follow: !dontFollow });
           node = lookup.node;
         } else {
@@ -2277,10 +2293,10 @@ var UTF8Decoder = new TextDecoder();
       },
   doTruncate(stream, node, len) {
         if (FS.isDir(node.mode)) {
-          throw new FS.ErrnoError(31);
+          throw new FS.ErrnoError(EISDIR);
         }
         if (!FS.isFile(node.mode)) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         var errCode = FS.nodePermissions(node, 'w');
         if (errCode) {
@@ -2293,10 +2309,10 @@ var UTF8Decoder = new TextDecoder();
       },
   truncate(path, len) {
         if (len < 0) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         var node;
-        if (typeof path == 'string') {
+        if (typeof path === 'string') {
           var lookup = FS.lookupPath(path, { follow: true });
           node = lookup.node;
         } else {
@@ -2306,12 +2322,12 @@ var UTF8Decoder = new TextDecoder();
       },
   ftruncate(fd, len) {
         var stream = FS.getStreamChecked(fd);
-        if (len < 0 || (stream.flags & 2097155) === 0) {
-          throw new FS.ErrnoError(28);
+        if (len < 0 || (stream.flags & O_ACCMODE) === O_RDONLY) {
+          throw new FS.ErrnoError(EINVAL);
         }
         FS.doTruncate(stream, stream.node, len);
       },
-  utime(path, atime, mtime, dontFollow) {
+  utime(path, atime, mtime, dontFollow = false) {
         var lookup = FS.lookupPath(path, { follow: !dontFollow });
         FS.doSetAttr(null, lookup.node, {
           atime: atime,
@@ -2319,61 +2335,59 @@ var UTF8Decoder = new TextDecoder();
           dontFollow
         });
       },
-  open(path, flags, mode = 0o666) {
+  open(path, flags, mode = S_IRUGO | S_IWUGO) {
         if (path === '') {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         flags = FS_modeStringToFlags(flags);
-        if ((flags & 64)) {
-          mode = (mode & 4095) | 32768;
+        if ((flags & O_CREAT)) {
+          mode = (mode & S_IALLUGO) | S_IFREG;
         } else {
           mode = 0;
         }
         var node;
         var isDirPath;
-        if (typeof path == 'object') {
+        if (typeof path === 'object') {
           node = path;
         } else {
           isDirPath = path.endsWith('/');
           // noent_okay makes it so that if the final component of the path
           // doesn't exist, lookupPath returns `node: undefined`. `path` will be
           // updated to point to the target of all symlinks.
-          var lookup = FS.lookupPath(path, {
-            follow: !(flags & 131072),
+          ({node, path} = FS.lookupPath(path, {
+            follow: !(flags & O_NOFOLLOW),
             noent_okay: true
-          });
-          node = lookup.node;
-          path = lookup.path;
+          }));
         }
         // perhaps we need to create the node
         var created = false;
-        if ((flags & 64)) {
+        if ((flags & O_CREAT)) {
           if (node) {
             // if O_CREAT and O_EXCL are set, error out if the node already exists
-            if ((flags & 128)) {
-              throw new FS.ErrnoError(20);
+            if ((flags & O_EXCL)) {
+              throw new FS.ErrnoError(EEXIST);
             }
           } else if (isDirPath) {
-            throw new FS.ErrnoError(31);
+            throw new FS.ErrnoError(EISDIR);
           } else {
             // node doesn't exist, try to create it
             // Ignore the permission bits here to ensure we can `open` this new
             // file below. We use chmod below to apply the permissions once the
             // file is open.
-            node = FS.mknod(path, mode | 0o777, 0);
+            node = FS.mknod(path, mode | S_IRWXUGO, 0);
             created = true;
           }
         }
         if (!node) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         // can't truncate a device
         if (FS.isChrdev(node.mode)) {
-          flags &= ~512;
+          flags &= ~O_TRUNC;
         }
         // if asked only for a directory, then this must be one
-        if ((flags & 65536) && !FS.isDir(node.mode)) {
-          throw new FS.ErrnoError(54);
+        if ((flags & O_DIRECTORY) && !FS.isDir(node.mode)) {
+          throw new FS.ErrnoError(ENOTDIR);
         }
         // check permissions, if this is not a file we just created now (it is ok to
         // create and write to a file with read-only permissions; it is read-only
@@ -2385,11 +2399,11 @@ var UTF8Decoder = new TextDecoder();
           }
         }
         // do truncation if necessary
-        if ((flags & 512) && !created) {
+        if ((flags & O_TRUNC) && !created) {
           FS.truncate(node, 0);
         }
         // we've already handled these, don't pass down to the underlying vfs
-        flags &= ~(128 | 512 | 131072);
+        flags &= ~(O_EXCL | O_TRUNC | O_NOFOLLOW);
   
         // register the stream with the filesystem
         var stream = FS.createStream({
@@ -2408,20 +2422,20 @@ var UTF8Decoder = new TextDecoder();
           stream.stream_ops.open(stream);
         }
         if (created) {
-          FS.chmod(node, mode & 0o777);
+          FS.chmod(node, mode & S_IRWXUGO);
         }
         return stream;
       },
   close(stream) {
         if (FS.isClosed(stream)) {
-          throw new FS.ErrnoError(8);
+          throw new FS.ErrnoError(EBADF);
         }
         if (stream.getdents) stream.getdents = null; // free readdir state
         // The fd is going away: wake anything waiting on it (poll/epoll) with
         // POLLNVAL so a blocking wait unblocks and an epoll registration is evicted
         // on its next derive. Only sockets/pipes/epoll ever carry a wait-queue, so
         // for every other stream (incl. nodeless noderawfs stdio) this is a no-op.
-        stream.node?.notifyListeners(32);
+        stream.node?.notifyListeners(POLLNVAL);
         try {
           if (stream.stream_ops.close) {
             stream.stream_ops.close(stream);
@@ -2438,69 +2452,69 @@ var UTF8Decoder = new TextDecoder();
       },
   llseek(stream, offset, whence) {
         if (FS.isClosed(stream)) {
-          throw new FS.ErrnoError(8);
+          throw new FS.ErrnoError(EBADF);
         }
         if (!stream.seekable || !stream.stream_ops.llseek) {
-          throw new FS.ErrnoError(70);
+          throw new FS.ErrnoError(ESPIPE);
         }
-        if (whence != 0 && whence != 1 && whence != 2) {
-          throw new FS.ErrnoError(28);
+        if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) {
+          throw new FS.ErrnoError(EINVAL);
         }
         stream.position = stream.stream_ops.llseek(stream, offset, whence);
         stream.ungotten = [];
         return stream.position;
       },
-  read(stream, buffer, offset, length, position) {
+  read(stream, buffer, offset, length, position = undefined) {
         if (length < 0 || position < 0) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         if (FS.isClosed(stream)) {
-          throw new FS.ErrnoError(8);
+          throw new FS.ErrnoError(EBADF);
         }
-        if ((stream.flags & 2097155) === 1) {
-          throw new FS.ErrnoError(8);
+        if ((stream.flags & O_ACCMODE) === O_WRONLY) {
+          throw new FS.ErrnoError(EBADF);
         }
         if (FS.isDir(stream.node.mode)) {
-          throw new FS.ErrnoError(31);
+          throw new FS.ErrnoError(EISDIR);
         }
         if (!stream.stream_ops.read) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
-        var seeking = typeof position != 'undefined';
+        var seeking = typeof position !== 'undefined';
         if (!seeking) {
           position = stream.position;
         } else if (!stream.seekable) {
-          throw new FS.ErrnoError(70);
+          throw new FS.ErrnoError(ESPIPE);
         }
         var bytesRead = stream.stream_ops.read(stream, buffer, offset, length, position);
         if (!seeking) stream.position += bytesRead;
         return bytesRead;
       },
-  write(stream, buffer, offset, length, position, canOwn) {
+  write(stream, buffer, offset, length, position = undefined, canOwn = undefined) {
         if (length < 0 || position < 0) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         if (FS.isClosed(stream)) {
-          throw new FS.ErrnoError(8);
+          throw new FS.ErrnoError(EBADF);
         }
-        if ((stream.flags & 2097155) === 0) {
-          throw new FS.ErrnoError(8);
+        if ((stream.flags & O_ACCMODE) === O_RDONLY) {
+          throw new FS.ErrnoError(EBADF);
         }
         if (FS.isDir(stream.node.mode)) {
-          throw new FS.ErrnoError(31);
+          throw new FS.ErrnoError(EISDIR);
         }
         if (!stream.stream_ops.write) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
-        if (stream.seekable && stream.flags & 1024) {
+        if (stream.seekable && stream.flags & O_APPEND) {
           // seek to the end before writing in append mode
-          FS.llseek(stream, 0, 2);
+          FS.llseek(stream, 0, SEEK_END);
         }
-        var seeking = typeof position != 'undefined';
+        var seeking = typeof position !== 'undefined';
         if (!seeking) {
           position = stream.position;
         } else if (!stream.seekable) {
-          throw new FS.ErrnoError(70);
+          throw new FS.ErrnoError(ESPIPE);
         }
         var bytesWritten = stream.stream_ops.write(stream, buffer, offset, length, position, canOwn);
         if (!seeking) stream.position += bytesWritten;
@@ -2513,19 +2527,19 @@ var UTF8Decoder = new TextDecoder();
         // to write to file opened in read-only mode with MAP_PRIVATE flag,
         // as all modifications will be visible only in the memory of
         // the current process.
-        if ((prot & 2)
-            && !(flags & 2)
-            && (stream.flags & 2097155) !== 2) {
-          throw new FS.ErrnoError(2);
+        if ((prot & PROT_WRITE)
+            && !(flags & MAP_PRIVATE)
+            && (stream.flags & O_ACCMODE) !== O_RDWR) {
+          throw new FS.ErrnoError(EACCES);
         }
-        if ((stream.flags & 2097155) === 1) {
-          throw new FS.ErrnoError(2);
+        if ((stream.flags & O_ACCMODE) === O_WRONLY) {
+          throw new FS.ErrnoError(EACCES);
         }
         if (!stream.stream_ops.mmap) {
-          throw new FS.ErrnoError(43);
+          throw new FS.ErrnoError(ENODEV);
         }
         if (!length) {
-          throw new FS.ErrnoError(28);
+          throw new FS.ErrnoError(EINVAL);
         }
         return stream.stream_ops.mmap(stream, length, position, prot, flags);
       },
@@ -2537,12 +2551,12 @@ var UTF8Decoder = new TextDecoder();
       },
   ioctl(stream, cmd, arg) {
         if (!stream.stream_ops.ioctl) {
-          throw new FS.ErrnoError(59);
+          throw new FS.ErrnoError(ENOTTY);
         }
         return stream.stream_ops.ioctl(stream, cmd, arg);
       },
   readFile(path, opts = {}) {
-        opts.flags ??= 0;
+        opts.flags ??= O_RDONLY;
         opts.encoding ??= 'binary';
         if (opts.encoding !== 'utf8' && opts.encoding !== 'binary') {
           abort(`Invalid encoding type "${opts.encoding}"`);
@@ -2559,7 +2573,7 @@ var UTF8Decoder = new TextDecoder();
         return buf;
       },
   writeFile(path, data, opts = {}) {
-        opts.flags ??= 577;
+        opts.flags ??= O_TRUNC | O_CREAT | O_WRONLY;
         var stream = FS.open(path, opts.flags, opts.mode);
         data = FS_fileDataToTypedArray(data);
         FS.write(stream, data, 0, data.byteLength, undefined, opts.canOwn);
@@ -2569,10 +2583,10 @@ var UTF8Decoder = new TextDecoder();
   chdir(path) {
         var lookup = FS.lookupPath(path, { follow: true });
         if (lookup.node === null) {
-          throw new FS.ErrnoError(44);
+          throw new FS.ErrnoError(ENOENT);
         }
         if (!FS.isDir(lookup.node.mode)) {
-          throw new FS.ErrnoError(54);
+          throw new FS.ErrnoError(ENOTDIR);
         }
         var errCode = FS.nodePermissions(lookup.node, 'x');
         if (errCode) {
@@ -2627,7 +2641,7 @@ var UTF8Decoder = new TextDecoder();
         FS.mkdir('/proc/self/fd');
         FS.mount({
           mount() {
-            var node = FS.createNode(proc_self, 'fd', 16895, 73);
+            var node = FS.createNode(proc_self, 'fd', S_IFDIR | S_IRWXUGO, S_IXUGO);
             node.stream_ops = {
               llseek: MEMFS.stream_ops.llseek,
             };
@@ -2680,24 +2694,20 @@ var UTF8Decoder = new TextDecoder();
         }
   
         // open default streams for the stdin, stdout and stderr devices
-        var stdin = FS.open('/dev/stdin', 0);
-        var stdout = FS.open('/dev/stdout', 1);
-        var stderr = FS.open('/dev/stderr', 1);
+        var stdin = FS.open('/dev/stdin', O_RDONLY);
+        var stdout = FS.open('/dev/stdout', O_WRONLY);
+        var stderr = FS.open('/dev/stderr', O_WRONLY);
       },
   staticInit() {
-        FS.nameTable = new Array(4096);
+        FS.nameTable.length = 4096;
   
         FS.mount(MEMFS, {}, '/');
   
         FS.createDefaultDirectories();
         FS.createDefaultDevices();
         FS.createSpecialDirectories();
-  
-        FS.filesystems = {
-          'MEMFS': MEMFS,
-        };
       },
-  init(input, output, error) {
+  init(input = undefined, output = undefined, error = undefined) {
         FS.initialized = true;
   
         // Allow Module.stdin etc. to provide defaults, if none explicitly passed to us here
@@ -2717,7 +2727,7 @@ var UTF8Decoder = new TextDecoder();
           }
         }
       },
-  analyzePath(path, dontResolveLastLink) {
+  analyzePath(path, dontResolveLastLink = false) {
         // operate from within the context of the symlink's target
         try {
           var lookup = FS.lookupPath(path, { follow: !dontResolveLastLink });
@@ -2745,8 +2755,8 @@ var UTF8Decoder = new TextDecoder();
         };
         return ret;
       },
-  createPath(parent, path, canRead, canWrite) {
-        parent = typeof parent == 'string' ? parent : FS.getPath(parent);
+  createPath(parent, path, canRead = undefined, canWrite = undefined) {
+        parent = typeof parent === 'string' ? parent : FS.getPath(parent);
         var parts = path.split('/').reverse();
         while (parts.length) {
           var part = parts.pop();
@@ -2755,21 +2765,21 @@ var UTF8Decoder = new TextDecoder();
           try {
             FS.mkdir(current);
           } catch (e) {
-            if (e.errno != 20) throw e;
+            if (e.errno != EEXIST) throw e;
           }
           parent = current;
         }
         return current;
       },
-  createFile(parent, name, properties, canRead, canWrite) {
-        var path = PATH.join2(typeof parent == 'string' ? parent : FS.getPath(parent), name);
+  createFile(parent, name, properties, canRead = undefined, canWrite = undefined) {
+        var path = PATH.join2(typeof parent === 'string' ? parent : FS.getPath(parent), name);
         var mode = FS_getMode(canRead, canWrite);
         return FS.create(path, mode);
       },
-  createDataFile(parent, name, data, canRead, canWrite, canOwn) {
+  createDataFile(parent, name, data = undefined, canRead = undefined, canWrite = undefined, canOwn = undefined) {
         var path = name;
         if (parent) {
-          parent = typeof parent == 'string' ? parent : FS.getPath(parent);
+          parent = typeof parent === 'string' ? parent : FS.getPath(parent);
           path = name ? PATH.join2(parent, name) : parent;
         }
         var mode = FS_getMode(canRead, canWrite);
@@ -2777,15 +2787,15 @@ var UTF8Decoder = new TextDecoder();
         if (data) {
           data = FS_fileDataToTypedArray(data);
           // make sure we can write to the file
-          FS.chmod(node, mode | 146);
-          var stream = FS.open(node, 577);
+          FS.chmod(node, mode | S_IWUGO);
+          var stream = FS.open(node, O_TRUNC | O_CREAT | O_WRONLY);
           FS.write(stream, data, 0, data.length, 0, canOwn);
           FS.close(stream);
           FS.chmod(node, mode);
         }
       },
-  createDevice(parent, name, input, output) {
-        var path = PATH.join2(typeof parent == 'string' ? parent : FS.getPath(parent), name);
+  createDevice(parent, name, input = undefined, output = undefined) {
+        var path = PATH.join2(typeof parent === 'string' ? parent : FS.getPath(parent), name);
         var mode = FS_getMode(!!input, !!output);
         FS.createDevice.major ??= 64;
         var dev = FS.makedev(FS.createDevice.major++, 0);
@@ -2808,10 +2818,10 @@ var UTF8Decoder = new TextDecoder();
               try {
                 result = input();
               } catch (e) {
-                throw new FS.ErrnoError(29);
+                throw new FS.ErrnoError(EIO);
               }
               if (result === undefined && !bytesRead) {
-                throw new FS.ErrnoError(6);
+                throw new FS.ErrnoError(EAGAIN);
               }
               if (result === null || result === undefined) break;
               bytesRead++;
@@ -2827,7 +2837,7 @@ var UTF8Decoder = new TextDecoder();
               try {
                 output(buffer[offset+i]);
               } catch (e) {
-                throw new FS.ErrnoError(29);
+                throw new FS.ErrnoError(EIO);
               }
             }
             if (length) {
@@ -2846,11 +2856,11 @@ var UTF8Decoder = new TextDecoder();
           try {
             obj.contents = readBinary(obj.url);
           } catch (e) {
-            throw new FS.ErrnoError(29);
+            throw new FS.ErrnoError(EIO);
           }
         }
       },
-  createLazyFile(parent, name, url, canRead, canWrite) {
+  createLazyFile(parent, name, url, canRead = undefined, canWrite = undefined) {
         // Lazy chunked Uint8Array (implements get and length from Uint8Array).
         // Actual getting is abstracted away for eventual reuse.
         class LazyUint8Array {
@@ -2910,10 +2920,10 @@ var UTF8Decoder = new TextDecoder();
               var start = chunkNum * chunkSize;
               var end = (chunkNum+1) * chunkSize - 1; // including this byte
               end = Math.min(end, datalength-1); // if datalength-1 is selected, this is the last block
-              if (typeof lazyArray.chunks[chunkNum] == 'undefined') {
+              if (typeof lazyArray.chunks[chunkNum] === 'undefined') {
                 lazyArray.chunks[chunkNum] = doXHR(start, end);
               }
-              if (typeof lazyArray.chunks[chunkNum] == 'undefined') abort('doXHR failed!');
+              if (typeof lazyArray.chunks[chunkNum] === 'undefined') abort('doXHR failed!');
               return lazyArray.chunks[chunkNum];
             });
   
@@ -3001,7 +3011,7 @@ var UTF8Decoder = new TextDecoder();
           FS.forceLoadFile(node);
           var ptr = mmapAlloc(length);
           if (!ptr) {
-            throw new FS.ErrnoError(48);
+            throw new FS.ErrnoError(ENOMEM);
           }
           writeChunks(stream, HEAP8, ptr, length, position);
           return { ptr, allocated: true };
@@ -3010,9 +3020,13 @@ var UTF8Decoder = new TextDecoder();
         return node;
       },
   };
-  
-  
-  
+  const AT_FDCWD = -100;
+  /** @type {!Int32Array} */
+  var HEAP32;
+  /** not-@type {!BigInt64Array} */
+  var HEAP64;
+  /** @type {!Uint32Array} */
+  var HEAPU32;
   
     /**
    * Given a pointer 'ptr' to a null-terminated UTF8-encoded string in the
@@ -3028,29 +3042,22 @@ var UTF8Decoder = new TextDecoder();
    * @return {string}
    */
   var UTF8ToString = (ptr, maxBytesToRead, ignoreNul) => {
+  
       if (!ptr) return '';
       var end = findStringEnd(HEAPU8, ptr, maxBytesToRead, ignoreNul);
-      return UTF8Decoder.decode(HEAPU8.subarray(ptr, end));
+      var rtn = UTF8Decoder.decode(HEAPU8.subarray(ptr, end));
+  
+      return rtn;
     };
-  
-  
-  /** @type {!Int32Array} */
-  var HEAP32;
-  
-  /** @type {!Uint32Array} */
-  var HEAPU32;
-  
-  /** not-@type {!BigInt64Array} */
-  var HEAP64;
   var SYSCALLS = {
   currentUmask:18,
-  calculateAt(dirfd, path, allowEmpty) {
+  calculateAt(dirfd, path, allowEmpty = false) {
         if (PATH.isAbs(path)) {
           return path;
         }
         // relative path
         var dir;
-        if (dirfd === -100) {
+        if (dirfd === AT_FDCWD) {
           dir = FS.cwd();
         } else {
           var dirstream = SYSCALLS.getStreamFromFD(dirfd);
@@ -3058,7 +3065,7 @@ var UTF8Decoder = new TextDecoder();
         }
         if (path.length == 0) {
           if (!allowEmpty) {
-            throw new FS.ErrnoError(44);;
+            throw new FS.ErrnoError(ENOENT);;
           }
           return dir;
         }
@@ -3078,11 +3085,11 @@ var UTF8Decoder = new TextDecoder();
         var mtime = stat.mtime.getTime();
         var ctime = stat.ctime.getTime();
         HEAP64[(((buf)+(40))>>3)] = BigInt(Math.floor(atime / 1000));
-        HEAPU32[(((buf)+(48))>>2)] = Math.floor((atime % 1000) * 1_000_000);
+        HEAPU32[(((buf)+(48))>>2)] = (atime % 1000) * 1000 * 1000;
         HEAP64[(((buf)+(56))>>3)] = BigInt(Math.floor(mtime / 1000));
-        HEAPU32[(((buf)+(64))>>2)] = Math.floor((mtime % 1000) * 1_000_000);
+        HEAPU32[(((buf)+(64))>>2)] = (mtime % 1000) * 1000 * 1000;
         HEAP64[(((buf)+(72))>>3)] = BigInt(Math.floor(ctime / 1000));
-        HEAPU32[(((buf)+(80))>>2)] = Math.floor((ctime % 1000) * 1_000_000);
+        HEAPU32[(((buf)+(80))>>2)] = (ctime % 1000) * 1000 * 1000;
         HEAP64[(((buf)+(88))>>3)] = BigInt(stat.ino);
         return 0;
       },
@@ -3100,9 +3107,9 @@ var UTF8Decoder = new TextDecoder();
       },
   doMsync(addr, stream, len, flags, offset) {
         if (!FS.isFile(stream.node.mode)) {
-          throw new FS.ErrnoError(43);
+          throw new FS.ErrnoError(ENODEV);
         }
-        if (flags & 2) {
+        if (flags & MAP_PRIVATE) {
           // MAP_PRIVATE calls need not to be synced back to underlying fs
           return 0;
         }
@@ -3126,87 +3133,96 @@ var UTF8Decoder = new TextDecoder();
       FS.chmod(path, mode);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
+  const R_OK = 4;
+  const S_IRWXO = 7;
+  const W_OK = 2;
+  const X_OK = 1;
   function ___syscall_faccessat(dirfd, path, amode, flags) {
   try {
   
       path = SYSCALLS.getStr(path);
       path = SYSCALLS.calculateAt(dirfd, path);
-      if (amode & ~7) {
+      if (amode & ~S_IRWXO) {
         // need a valid mode
-        return -28;
+        return -EINVAL;
       }
       var lookup = FS.lookupPath(path, { follow: true });
       var node = lookup.node;
       if (!node) {
-        return -44;
+        return -ENOENT;
       }
       var perms = '';
-      if (amode & 4) perms += 'r';
-      if (amode & 2) perms += 'w';
-      if (amode & 1) perms += 'x';
+      if (amode & R_OK) perms += 'r';
+      if (amode & W_OK) perms += 'w';
+      if (amode & X_OK) perms += 'x';
       if (perms /* otherwise, they've just passed F_OK */ && FS.nodePermissions(node, perms)) {
-        return -2;
+        return -EACCES;
       }
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_fchmod(fd, mode) {
   try {
   
       FS.fchmod(fd, mode);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_fchown32(fd, owner, group) {
   try {
   
       FS.fchown(fd, owner, group);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
+  const F_DUPFD = 0;
+  const F_GETFD = 1;
+  const F_GETFL = 3;
+  const F_GETLK = 12;
+  const F_SETFD = 2;
+  const F_SETFL = 4;
+  const F_SETLK = 13;
+  const F_SETLKW = 14;
+  const F_UNLCK = 2;
+  /** @type {!Int16Array} */
+  var HEAP16;
+  const O_ASYNC = 8192;
+  const O_DIRECT = 16384;
+  const O_NOATIME = 262144;
+  const O_NONBLOCK = 2048;
   var syscallGetVarargI = () => {
       // the `+` prepended here is necessary to convince the JSCompiler that varargs is indeed a number.
       var ret = HEAP32[((+SYSCALLS.varargs)>>2)];
       SYSCALLS.varargs += 4;
       return ret;
     };
-  var syscallGetVarargP = syscallGetVarargI;
-  
-  
-  
-  /** @type {!Int16Array} */
-  var HEAP16;
   function ___syscall_fcntl64(fd, cmd, varargs) {
   SYSCALLS.varargs = varargs;
   try {
   
       var stream = SYSCALLS.getStreamFromFD(fd);
       switch (cmd) {
-        case 0: {
+        case F_DUPFD: {
           var arg = syscallGetVarargI();
           if (arg < 0) {
-            return -28;
+            return -EINVAL;
           }
           while (FS.streams[arg]) {
             arg++;
@@ -3215,54 +3231,51 @@ var UTF8Decoder = new TextDecoder();
           newStream = FS.dupStream(stream, arg);
           return newStream.fd;
         }
-        case 1:
-        case 2:
+        case F_GETFD:
+        case F_SETFD:
           return 0;  // FD_CLOEXEC makes no sense for a single process.
-        case 3:
+        case F_GETFL:
           return stream.flags;
-        case 4: {
+        case F_SETFL: {
           var arg = syscallGetVarargI();
-          var mask = 289792;
+          var mask = O_APPEND | O_ASYNC | O_DIRECT | O_NOATIME | O_NONBLOCK;
           stream.flags = (stream.flags & ~mask) | (arg & mask);
           return 0;
         }
-        case 12: {
+        case F_GETLK: {
           var arg = syscallGetVarargP();
           var offset = 0;
           // We're always unlocked.
-          HEAP16[(((arg)+(offset))>>1)] = 2;
+          HEAP16[(((arg)+(offset))>>1)] = F_UNLCK;
           return 0;
         }
-        case 13:
-        case 14:
+        case F_SETLK:
+        case F_SETLKW:
           // Pretend that the locking is successful. These are process-level locks,
           // and Emscripten programs are a single process. If we supported linking a
           // filesystem between programs, we'd need to do more here.
           // See https://github.com/emscripten-core/emscripten/issues/23697
           return 0;
       }
-      return -28;
+      return -EINVAL;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_fstat64(fd, buf) {
   try {
   
       return SYSCALLS.writeStat(buf, FS.fstat(fd));
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
-  var INT53_MAX = 9007199254740992;
-  
-  var INT53_MIN = -9007199254740992;
+  const INT53_MAX = 9007199254740992;
+  const INT53_MIN = -9007199254740992;
   var bigintToI53Checked = (num) => (num < INT53_MIN || num > INT53_MAX) ? NaN : Number(num);
   function ___syscall_ftruncate64(fd, length) {
     length = bigintToI53Checked(length);
@@ -3270,55 +3283,63 @@ var UTF8Decoder = new TextDecoder();
   
   try {
   
-      if (isNaN(length)) return -22;
+      if (isNaN(length)) return -EFBIG;
       FS.ftruncate(fd, length);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   ;
   }
-
-  
-  
+  const ERANGE = 68;
   var stringToUTF8 = (str, outPtr, maxBytesToWrite) => {
       return stringToUTF8Array(str, HEAPU8, outPtr, maxBytesToWrite);
     };
   function ___syscall_getcwd(buf, size) {
   try {
   
-      if (!size) return -28;
+      if (!size) return -EINVAL;
       var cwd = FS.cwd();
       var cwdLengthInBytes = lengthBytesUTF8(cwd) + 1;
-      if (size < cwdLengthInBytes) return -68;
+      if (size < cwdLengthInBytes) return -ERANGE;
       stringToUTF8(cwd, buf, size);
       return cwdLengthInBytes;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   var ___syscall_geteuid32 = () => 0;
-
-  
-  
-  
-  
+  const FIONBIO = 21537;
+  const FIONREAD = 21531;
+  const NCCS = 32;
+  const TCFLSH = 21515;
+  const TCGETA = 21509;
+  const TCGETS = 21505;
+  const TCSETA = 21510;
+  const TCSETAF = 21512;
+  const TCSETAW = 21511;
+  const TCSETS = 21506;
+  const TCSETSF = 21508;
+  const TCSETSW = 21507;
+  const TIOCGPGRP = 21519;
+  const TIOCGWINSZ = 21523;
+  const TIOCSPGRP = 21520;
+  const TIOCSWINSZ = 21524;
   function ___syscall_ioctl(fd, op, varargs) {
   SYSCALLS.varargs = varargs;
   try {
   
       var stream = SYSCALLS.getStreamFromFD(fd);
       switch (op) {
-        case 21509: {
-          if (!stream.tty) return -59;
+        case TCGETA: {
+          if (!stream.tty) return -ENOTTY;
           return 0;
         }
-        case 21505: {
-          if (!stream.tty) return -59;
+        case TCGETS: {
+          if (!stream.tty) return -ENOTTY;
           if (stream.tty.ops.ioctl_tcgets) {
             var termios = stream.tty.ops.ioctl_tcgets(stream);
             var argp = syscallGetVarargP();
@@ -3326,23 +3347,23 @@ var UTF8Decoder = new TextDecoder();
             HEAP32[(((argp)+(4))>>2)] = termios.c_oflag || 0;
             HEAP32[(((argp)+(8))>>2)] = termios.c_cflag || 0;
             HEAP32[(((argp)+(12))>>2)] = termios.c_lflag || 0;
-            for (var i = 0; i < 32; i++) {
+            for (var i = 0; i < NCCS; i++) {
               HEAP8[(argp + i)+(17)] = termios.c_cc[i] || 0;
             }
             return 0;
           }
           return 0;
         }
-        case 21510:
-        case 21511:
-        case 21512: {
-          if (!stream.tty) return -59;
+        case TCSETA:
+        case TCSETAW:
+        case TCSETAF: {
+          if (!stream.tty) return -ENOTTY;
           return 0; // no-op, not actually adjusting terminal settings
         }
-        case 21506:
-        case 21507:
-        case 21508: {
-          if (!stream.tty) return -59;
+        case TCSETS:
+        case TCSETSW:
+        case TCSETSF: {
+          if (!stream.tty) return -ENOTTY;
           if (stream.tty.ops.ioctl_tcsets) {
             var argp = syscallGetVarargP();
             var c_iflag = HEAP32[((argp)>>2)];
@@ -3350,32 +3371,32 @@ var UTF8Decoder = new TextDecoder();
             var c_cflag = HEAP32[(((argp)+(8))>>2)];
             var c_lflag = HEAP32[(((argp)+(12))>>2)];
             var c_cc = []
-            for (var i = 0; i < 32; i++) {
+            for (var i = 0; i < NCCS; i++) {
               c_cc.push(HEAP8[(argp + i)+(17)]);
             }
             return stream.tty.ops.ioctl_tcsets(stream.tty, op, { c_iflag, c_oflag, c_cflag, c_lflag, c_cc });
           }
           return 0; // no-op, not actually adjusting terminal settings
         }
-        case 21519: {
-          if (!stream.tty) return -59;
+        case TIOCGPGRP: {
+          if (!stream.tty) return -ENOTTY;
           var argp = syscallGetVarargP();
           HEAP32[((argp)>>2)] = 0;
           return 0;
         }
-        case 21520: {
-          if (!stream.tty) return -59;
-          return -28; // not supported
+        case TIOCSPGRP: {
+          if (!stream.tty) return -ENOTTY;
+          return -EINVAL; // not supported
         }
-        case 21537:
-        case 21531: {
+        case FIONBIO:
+        case FIONREAD: {
           var argp = syscallGetVarargP();
           return FS.ioctl(stream, op, argp);
         }
-        case 21523: {
+        case TIOCGWINSZ: {
           // TODO: in theory we should write to the winsize struct that gets
           // passed in, but for now musl doesn't read anything on it
-          if (!stream.tty) return -59;
+          if (!stream.tty) return -ENOTTY;
           if (stream.tty.ops.ioctl_tiocgwinsz) {
             var winsize = stream.tty.ops.ioctl_tiocgwinsz(stream.tty);
             var argp = syscallGetVarargP();
@@ -3384,69 +3405,67 @@ var UTF8Decoder = new TextDecoder();
           }
           return 0;
         }
-        case 21524: {
+        case TIOCSWINSZ: {
           // TODO: technically, this ioctl call should change the window size.
           // but, since emscripten doesn't have any concept of a terminal window
           // yet, we'll just silently throw it away as we do TIOCGWINSZ
-          if (!stream.tty) return -59;
+          if (!stream.tty) return -ENOTTY;
           return 0;
         }
-        case 21515: {
-          if (!stream.tty) return -59;
+        case TCFLSH: {
+          if (!stream.tty) return -ENOTTY;
           return 0;
         }
-        default: return -28; // not supported
+        default: return -EINVAL; // not supported
       }
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_lstat64(path, buf) {
   try {
   
       path = SYSCALLS.getStr(path);
       return SYSCALLS.writeStat(buf, FS.lstat(path));
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_mkdirat(dirfd, path, mode) {
   try {
   
       path = SYSCALLS.getStr(path);
       path = SYSCALLS.calculateAt(dirfd, path);
       mode &= ~SYSCALLS.currentUmask;
-      FS.mkdir(path, mode, 0);
+      FS.mkdir(path, mode);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
+  const AT_EMPTY_PATH = 4096;
+  const AT_NO_AUTOMOUNT = 2048;
+  const AT_SYMLINK_NOFOLLOW = 256;
   function ___syscall_newfstatat(dirfd, path, buf, flags) {
   try {
   
       path = SYSCALLS.getStr(path);
-      var nofollow = flags & 256;
-      var allowEmpty = flags & 4096;
-      flags = flags & (~6400);
+      var nofollow = flags & AT_SYMLINK_NOFOLLOW;
+      var allowEmpty = flags & AT_EMPTY_PATH;
+      flags = flags & (~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH | AT_NO_AUTOMOUNT));
       path = SYSCALLS.calculateAt(dirfd, path, allowEmpty);
       return SYSCALLS.writeStat(buf, nofollow ? FS.lstat(path) : FS.stat(path));
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
-  
-
   
   function ___syscall_openat(dirfd, path, flags, varargs) {
   SYSCALLS.varargs = varargs;
@@ -3455,26 +3474,22 @@ var UTF8Decoder = new TextDecoder();
       path = SYSCALLS.getStr(path);
       path = SYSCALLS.calculateAt(dirfd, path);
       var mode = varargs ? syscallGetVarargI() : 0;
-      if (flags & 64) {
+      if (flags & O_CREAT) {
         mode &= ~SYSCALLS.currentUmask;
       }
       return FS.open(path, flags, mode).fd;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
-  
-
-  
-  
   
   function ___syscall_readlinkat(dirfd, path, buf, bufsize) {
   try {
   
       path = SYSCALLS.getStr(path);
       path = SYSCALLS.calculateAt(dirfd, path);
-      if (bufsize <= 0) return -28;
+      if (bufsize <= 0) return -EINVAL;
       var ret = FS.readlink(path);
   
       var len = Math.min(bufsize, lengthBytesUTF8(ret));
@@ -3485,12 +3500,11 @@ var UTF8Decoder = new TextDecoder();
       HEAP8[buf+len] = endChar;
       return len;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_rmdir(path) {
   try {
   
@@ -3498,24 +3512,23 @@ var UTF8Decoder = new TextDecoder();
       FS.rmdir(path);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
   function ___syscall_stat64(path, buf) {
   try {
   
       path = SYSCALLS.getStr(path);
       return SYSCALLS.writeStat(buf, FS.stat(path));
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
+  const AT_REMOVEDIR = 512;
   function ___syscall_unlinkat(dirfd, path, flags) {
   try {
   
@@ -3523,29 +3536,27 @@ var UTF8Decoder = new TextDecoder();
       path = SYSCALLS.calculateAt(dirfd, path);
       if (!flags) {
         FS.unlink(path);
-      } else if (flags === 512) {
+      } else if (flags === AT_REMOVEDIR) {
         FS.rmdir(path);
       } else {
-        return -28;
+        return -EINVAL;
       }
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
-  
+  const UTIME_NOW = 1073741823;
+  const UTIME_OMIT = 1073741822;
   var readI53FromI64 = (ptr) => {
       return HEAPU32[((ptr)>>2)] + HEAP32[(((ptr)+(4))>>2)] * 4294967296;
     };
-  
-  
   function ___syscall_utimensat(dirfd, path, times, flags) {
   try {
   
-      var nofollow = flags & 256;
+      var nofollow = flags & AT_SYMLINK_NOFOLLOW;
       path = SYSCALLS.getStr(path);
       path = SYSCALLS.calculateAt(dirfd, path, true);
       var now = Date.now(), atime, mtime;
@@ -3555,17 +3566,14 @@ var UTF8Decoder = new TextDecoder();
       } else {
         function readTimespec(ptr) {
           var tv_nsec = HEAP32[(((ptr)+(8))>>2)];
-          if (tv_nsec == 1073741823) {
+          if (tv_nsec == UTIME_NOW) {
             return now;
           }
-          if (tv_nsec == 1073741822) {
+          if (tv_nsec == UTIME_OMIT) {
             return null;
           }
           var tv_sec = readI53FromI64(ptr);
-          // Round down tv_nsec to the nearest 10 microseconds (10,000 ns) to prevent
-          // floating-point rounding into the next whole second when converting to host/Windows timestamps.
-          tv_nsec = (tv_nsec / 10_000 | 0) * 10_000;
-          return (tv_sec + (tv_nsec / 1_000_000_000)) * 1000;
+          return (tv_sec*1000) + Math.floor(tv_nsec/(1000*1000));
         }
         atime = readTimespec(times);
         mtime = readTimespec(times + 16);
@@ -3577,17 +3585,14 @@ var UTF8Decoder = new TextDecoder();
       }
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   }
   
-
-  var isLeapYear = (year) => year%4 === 0 && (year%100 !== 0 || year%400 === 0);
-  
   var MONTH_DAYS_LEAP_CUMULATIVE = [0,31,60,91,121,152,182,213,244,274,305,335];
-  
   var MONTH_DAYS_REGULAR_CUMULATIVE = [0,31,59,90,120,151,181,212,243,273,304,334];
+  var isLeapYear = (year) => year%4 === 0 && (year%100 !== 0 || year%400 === 0);
   var ydayFromDate = (date) => {
       var leap = isLeapYear(date.getFullYear());
       var monthDaysCumulative = (leap ? MONTH_DAYS_LEAP_CUMULATIVE : MONTH_DAYS_REGULAR_CUMULATIVE);
@@ -3595,8 +3600,6 @@ var UTF8Decoder = new TextDecoder();
   
       return yday;
     };
-  
-  
   function __localtime_js(time, tmPtr) {
     time = bigintToI53Checked(time);
   
@@ -3626,14 +3629,6 @@ var UTF8Decoder = new TextDecoder();
       return 0;
     ;
   }
-
-  
-  
-  
-  
-  
-  
-  
   function __mmap_js(len, prot, flags, fd, offset, allocated, addr) {
     offset = bigintToI53Checked(offset);
   
@@ -3647,13 +3642,11 @@ var UTF8Decoder = new TextDecoder();
       HEAPU32[((addr)>>2)] = ptr;
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   ;
   }
-
-  
   function __munmap_js(addr, len, prot, flags, fd, offset) {
     offset = bigintToI53Checked(offset);
   
@@ -3661,18 +3654,16 @@ var UTF8Decoder = new TextDecoder();
   try {
   
       var stream = SYSCALLS.getStreamFromFD(fd);
-      if (prot & 2) {
+      if (prot & PROT_WRITE) {
         SYSCALLS.doMsync(addr, stream, len, flags, offset);
       }
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return -e.errno;
   }
   ;
   }
-
-  
-  
+  const TZNAME_MAX = 16;
   var __tzset_js = (timezone, daylight, std_name, dst_name) => {
       // TODO: Use (malleable) environment variables instead of system settings.
       var currentYear = new Date().getFullYear();
@@ -3714,38 +3705,34 @@ var UTF8Decoder = new TextDecoder();
       var summerName = extractZone(summerOffset);
       if (summerOffset < winterOffset) {
         // Northern hemisphere
-        stringToUTF8(winterName, std_name, 17);
-        stringToUTF8(summerName, dst_name, 17);
+        stringToUTF8(winterName, std_name, TZNAME_MAX + 1);
+        stringToUTF8(summerName, dst_name, TZNAME_MAX + 1);
       } else {
-        stringToUTF8(winterName, dst_name, 17);
-        stringToUTF8(summerName, std_name, 17);
+        stringToUTF8(winterName, dst_name, TZNAME_MAX + 1);
+        stringToUTF8(summerName, std_name, TZNAME_MAX + 1);
       }
     };
-
-  var _emscripten_get_now = () => performance.now();
-  
+  const __WASI_CLOCKID_REALTIME = 0;
+  const __WASI_CLOCKID_THREAD_CPUTIME_ID = 3;
+  var checkWasiClock = (clock_id) => clock_id >= __WASI_CLOCKID_REALTIME && clock_id <= __WASI_CLOCKID_THREAD_CPUTIME_ID;
+  const nowIsMonotonic = 1;
   var _emscripten_date_now = () => Date.now();
-  
-  var nowIsMonotonic = 1;
-  
-  var checkWasiClock = (clock_id) => clock_id >= 0 && clock_id <= 3;
-  
-  
+  var _emscripten_get_now = () => performance.now();
   function _clock_time_get(clk_id, ignored_precision, ptime) {
     ignored_precision = bigintToI53Checked(ignored_precision);
   
   
       if (!checkWasiClock(clk_id)) {
-        return 28;
+        return EINVAL;
       }
       var now;
       // all wasi clocks but realtime are monotonic
-      if (clk_id === 0) {
+      if (clk_id === __WASI_CLOCKID_REALTIME) {
         now = _emscripten_date_now();
       } else if (nowIsMonotonic) {
         now = _emscripten_get_now();
       } else {
-        return 52;
+        return ENOSYS;
       }
       // "now" is in ms, and wasi times are in ns.
       var nsec = Math.round(now * 1_000_000);
@@ -3753,7 +3740,6 @@ var UTF8Decoder = new TextDecoder();
       return 0;
     ;
   }
-
 
   var getHeapMax = () =>
       // Stay one Wasm page short of 4GB: while e.g. Chrome is able to allocate
@@ -3763,9 +3749,6 @@ var UTF8Decoder = new TextDecoder();
       2147483648;
   var _emscripten_get_heap_max = () => getHeapMax();
 
-
-  
-  
   var growMemory = (size) => {
       var oldHeapSize = wasmMemory.buffer.byteLength;
       var pages = ((size - oldHeapSize + 65535) / 65536) | 0;
@@ -3779,7 +3762,6 @@ var UTF8Decoder = new TextDecoder();
       // implicit 0 return to save code size (caller will cast 'undefined' into 0
       // anyhow)
     };
-  
   var _emscripten_resize_heap = (requestedSize) => {
       var oldSize = HEAPU8.length;
       // With CAN_ADDRESS_2GB or MEMORY64, pointers are already unsigned.
@@ -3829,10 +3811,8 @@ var UTF8Decoder = new TextDecoder();
       }
       return false;
     };
-
   var ENV = {
   };
-  
   var getExecutableName = () => thisProgram;
   var getEnvStrings = () => {
       if (!getEnvStrings.strings) {
@@ -3863,8 +3843,6 @@ var UTF8Decoder = new TextDecoder();
       }
       return getEnvStrings.strings;
     };
-  
-  
   var _environ_get = (__environ, environ_buf) => {
       var bufSize = 0;
       var envp = 0;
@@ -3876,9 +3854,6 @@ var UTF8Decoder = new TextDecoder();
       }
       return 0;
     };
-
-  
-  
   var _environ_sizes_get = (penviron_count, penviron_buf_size) => {
       var strings = getEnvStrings();
       HEAPU32[((penviron_count)>>2)] = strings.length;
@@ -3889,7 +3864,6 @@ var UTF8Decoder = new TextDecoder();
       HEAPU32[((penviron_buf_size)>>2)] = bufSize;
       return 0;
     };
-
   function _fd_close(fd) {
   try {
   
@@ -3897,15 +3871,15 @@ var UTF8Decoder = new TextDecoder();
       FS.close(stream);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   }
   
-
-  
-  
-  
+  const __WASI_FILETYPE_CHARACTER_DEVICE = 2;
+  const __WASI_FILETYPE_DIRECTORY = 3;
+  const __WASI_FILETYPE_REGULAR_FILE = 4;
+  const __WASI_FILETYPE_SYMBOLIC_LINK = 7;
   function _fd_fdstat_get(fd, pbuf) {
   try {
   
@@ -3916,10 +3890,10 @@ var UTF8Decoder = new TextDecoder();
         var stream = SYSCALLS.getStreamFromFD(fd);
         // All character devices are terminals (other things a Linux system would
         // assume is a character device, like the mouse, we have special APIs for).
-        var type = stream.tty ? 2 :
-                   FS.isDir(stream.mode) ? 3 :
-                   FS.isLink(stream.mode) ? 7 :
-                   4;
+        var type = stream.tty ? __WASI_FILETYPE_CHARACTER_DEVICE :
+                   FS.isDir(stream.mode) ? __WASI_FILETYPE_DIRECTORY :
+                   FS.isLink(stream.mode) ? __WASI_FILETYPE_SYMBOLIC_LINK :
+                   __WASI_FILETYPE_REGULAR_FILE;
       }
       HEAP8[pbuf] = type;
       HEAP16[(((pbuf)+(2))>>1)] = flags;
@@ -3927,13 +3901,12 @@ var UTF8Decoder = new TextDecoder();
       HEAP64[(((pbuf)+(16))>>3)] = BigInt(rightsInheriting);
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   }
   
-
-  
+  const EWOULDBLOCK = 6;
   /** @param {number=} offset */
   var doReadv = (stream, iov, iovcnt, offset) => {
       var ret = 0;
@@ -3948,7 +3921,7 @@ var UTF8Decoder = new TextDecoder();
           // already gathered data. POSIX readv is a single gather-read: return
           // what we have rather than failing the whole call.
           if (ret > 0 && e instanceof FS.ErrnoError &&
-              (e.errno == 6 || e.errno == 6)) {
+              (e.errno == EAGAIN || e.errno == EWOULDBLOCK)) {
             break;
           }
           throw e;
@@ -3956,14 +3929,12 @@ var UTF8Decoder = new TextDecoder();
         if (curr < 0) return -1;
         ret += curr;
         if (curr < len) break; // nothing more to read
-        if (typeof offset != 'undefined') {
+        if (typeof offset !== 'undefined') {
           offset += curr;
         }
       }
       return ret;
     };
-  
-  
   function _fd_read(fd, iov, iovcnt, pnum) {
   try {
   
@@ -3972,13 +3943,10 @@ var UTF8Decoder = new TextDecoder();
       HEAPU32[((pnum)>>2)] = num;
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   }
-  
-
-  
   
   function _fd_seek(fd, offset, whence, newOffset) {
     offset = bigintToI53Checked(offset);
@@ -3986,19 +3954,18 @@ var UTF8Decoder = new TextDecoder();
   
   try {
   
-      if (isNaN(offset)) return 22;
+      if (isNaN(offset)) return EFBIG;
       var stream = SYSCALLS.getStreamFromFD(fd);
       FS.llseek(stream, offset, whence);
       HEAP64[((newOffset)>>3)] = BigInt(stream.position);
-      if (stream.getdents && !offset && whence === 0) stream.getdents = null; // reset readdir state
+      if (stream.getdents && !offset && whence === SEEK_SET) stream.getdents = null; // reset readdir state
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   ;
   }
-
   function _fd_sync(fd) {
   try {
   
@@ -4006,13 +3973,10 @@ var UTF8Decoder = new TextDecoder();
       var rtn = stream.stream_ops?.fsync?.(stream);
       return rtn;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   }
-  
-
-  
   
   /** @param {number=} offset */
   var doWritev = (stream, iov, iovcnt, offset) => {
@@ -4038,8 +4002,6 @@ var UTF8Decoder = new TextDecoder();
       }
       return FS.write(stream, view, 0, total, offset);
     };
-  
-  
   function _fd_write(fd, iov, iovcnt, pnum) {
   try {
   
@@ -4048,77 +4010,18 @@ var UTF8Decoder = new TextDecoder();
       HEAPU32[((pnum)>>2)] = num;
       return 0;
     } catch (e) {
-    if (typeof FS == 'undefined' || !(e.name === 'ErrnoError')) throw e;
+    if (typeof FS === 'undefined' || !(e.name === 'ErrnoError')) throw e;
     return e.errno;
   }
   }
   
 
+  var syscallGetVarargP = syscallGetVarargI;
   
-  
-  
-  
-  /** @type {!Float32Array} */
-  var HEAPF32;
-  
-  /** @type {!Float64Array} */
-  var HEAPF64;
-  
-  
-    /**
-   * @param {number} ptr
-   * @param {string} type
-   */
-  function getValue(ptr, type = 'i8') {
-    if (type.endsWith('*')) type = '*';
-    switch (type) {
-      case 'i1': return HEAP8[ptr];
-      case 'i8': return HEAP8[ptr];
-      case 'i16': return HEAP16[((ptr)>>1)];
-      case 'i32': return HEAP32[((ptr)>>2)];
-      case 'i64': return HEAP64[((ptr)>>3)];
-      case 'float': return HEAPF32[((ptr)>>2)];
-      case 'double': return HEAPF64[((ptr)>>3)];
-      case '*': return HEAPU32[((ptr)>>2)];
-      default: abort(`invalid type for getValue: ${type}`);
-    }
-  }
-
-  
-  
-  
-  
-  
-  
-  
-    /**
-   * @param {number} ptr
-   * @param {number} value
-   * @param {string} type
-   */
-  function setValue(ptr, value, type = 'i8') {
-    if (type.endsWith('*')) type = '*';
-    switch (type) {
-      case 'i1': HEAP8[ptr] = value; break;
-      case 'i8': HEAP8[ptr] = value; break;
-      case 'i16': HEAP16[((ptr)>>1)] = value; break;
-      case 'i32': HEAP32[((ptr)>>2)] = value; break;
-      case 'i64': HEAP64[((ptr)>>3)] = BigInt(value); break;
-      case 'float': HEAPF32[((ptr)>>2)] = value; break;
-      case 'double': HEAPF64[((ptr)>>3)] = value; break;
-      case '*': HEAPU32[((ptr)>>2)] = value; break;
-      default: abort(`invalid type for setValue: ${type}`);
-    }
-  }
-
-
-
-
-
-
   FS.createPreloadedFile = FS_createPreloadedFile;
   FS.preloadFile = FS_preloadFile;
-  FS.staticInit();;
+  FS.staticInit();
+  ;
 // End JS library code
 
 // include: postlibrary.js
@@ -4143,7 +4046,7 @@ if (Module['wasmBinary']) wasmBinary = Module['wasmBinary'];
 
   var preInit = Module['preInit'];
   if (preInit) {
-    if (typeof preInit == 'function') Module['preInit'] = preInit = [preInit];
+    if (typeof preInit === 'function') Module['preInit'] = preInit = [preInit];
     // Written as a loop so that preInit functions that themselves add more
     // preInit functions.  Is this actually needed?
     while (preInit.length > 0) {
@@ -4162,18 +4065,19 @@ if (Module['wasmBinary']) wasmBinary = Module['wasmBinary'];
 
 
 // Imports from the Wasm binary.
-var _sqlite3_status64,
+var _sqlite3__wasm_disposal_notifier,
+  _sqlite3_status64,
   _sqlite3_status,
   _sqlite3_db_status64,
   _sqlite3_msize,
   _sqlite3_db_status,
   _sqlite3_vfs_find,
   _sqlite3_initialize,
-  _sqlite3_malloc,
-  _sqlite3_free,
   _sqlite3_vfs_register,
   _sqlite3_vfs_unregister,
+  _sqlite3_malloc,
   _sqlite3_malloc64,
+  _sqlite3_free,
   _sqlite3_realloc,
   _sqlite3_realloc64,
   _sqlite3_value_text,
@@ -4196,6 +4100,11 @@ var _sqlite3_status64,
   _sqlite3_column_type,
   _sqlite3_errmsg,
   _sqlite3_deserialize,
+  _sqlite3_backup_init,
+  _sqlite3_backup_step,
+  _sqlite3_backup_finish,
+  _sqlite3_backup_remaining,
+  _sqlite3_backup_pagecount,
   _sqlite3_clear_bindings,
   _sqlite3_value_blob,
   _sqlite3_value_bytes,
@@ -4427,6 +4336,7 @@ var _sqlite3_status64,
 
 
 function assignWasmExports(wasmExports) {
+  _sqlite3__wasm_disposal_notifier = Module['_sqlite3__wasm_disposal_notifier'] = wasmExports['sqlite3__wasm_disposal_notifier'];
   _sqlite3_status64 = Module['_sqlite3_status64'] = wasmExports['sqlite3_status64'];
   _sqlite3_status = Module['_sqlite3_status'] = wasmExports['sqlite3_status'];
   _sqlite3_db_status64 = Module['_sqlite3_db_status64'] = wasmExports['sqlite3_db_status64'];
@@ -4434,11 +4344,11 @@ function assignWasmExports(wasmExports) {
   _sqlite3_db_status = Module['_sqlite3_db_status'] = wasmExports['sqlite3_db_status'];
   _sqlite3_vfs_find = Module['_sqlite3_vfs_find'] = wasmExports['sqlite3_vfs_find'];
   _sqlite3_initialize = Module['_sqlite3_initialize'] = wasmExports['sqlite3_initialize'];
-  _sqlite3_malloc = Module['_sqlite3_malloc'] = wasmExports['sqlite3_malloc'];
-  _sqlite3_free = Module['_sqlite3_free'] = wasmExports['sqlite3_free'];
   _sqlite3_vfs_register = Module['_sqlite3_vfs_register'] = wasmExports['sqlite3_vfs_register'];
   _sqlite3_vfs_unregister = Module['_sqlite3_vfs_unregister'] = wasmExports['sqlite3_vfs_unregister'];
+  _sqlite3_malloc = Module['_sqlite3_malloc'] = wasmExports['sqlite3_malloc'];
   _sqlite3_malloc64 = Module['_sqlite3_malloc64'] = wasmExports['sqlite3_malloc64'];
+  _sqlite3_free = Module['_sqlite3_free'] = wasmExports['sqlite3_free'];
   _sqlite3_realloc = Module['_sqlite3_realloc'] = wasmExports['sqlite3_realloc'];
   _sqlite3_realloc64 = Module['_sqlite3_realloc64'] = wasmExports['sqlite3_realloc64'];
   _sqlite3_value_text = Module['_sqlite3_value_text'] = wasmExports['sqlite3_value_text'];
@@ -4461,6 +4371,11 @@ function assignWasmExports(wasmExports) {
   _sqlite3_column_type = Module['_sqlite3_column_type'] = wasmExports['sqlite3_column_type'];
   _sqlite3_errmsg = Module['_sqlite3_errmsg'] = wasmExports['sqlite3_errmsg'];
   _sqlite3_deserialize = Module['_sqlite3_deserialize'] = wasmExports['sqlite3_deserialize'];
+  _sqlite3_backup_init = Module['_sqlite3_backup_init'] = wasmExports['sqlite3_backup_init'];
+  _sqlite3_backup_step = Module['_sqlite3_backup_step'] = wasmExports['sqlite3_backup_step'];
+  _sqlite3_backup_finish = Module['_sqlite3_backup_finish'] = wasmExports['sqlite3_backup_finish'];
+  _sqlite3_backup_remaining = Module['_sqlite3_backup_remaining'] = wasmExports['sqlite3_backup_remaining'];
+  _sqlite3_backup_pagecount = Module['_sqlite3_backup_pagecount'] = wasmExports['sqlite3_backup_pagecount'];
   _sqlite3_clear_bindings = Module['_sqlite3_clear_bindings'] = wasmExports['sqlite3_clear_bindings'];
   _sqlite3_value_blob = Module['_sqlite3_value_blob'] = wasmExports['sqlite3_value_blob'];
   _sqlite3_value_bytes = Module['_sqlite3_value_bytes'] = wasmExports['sqlite3_value_bytes'];
@@ -4831,21 +4746,21 @@ Module.runSQLite3PostLoadInit = async function(
   'use strict';
   delete EmscriptenModule.runSQLite3PostLoadInit;
   //console.warn("This is the start of Module.runSQLite3PostLoadInit()");
-  /* This function will contain at least the following:
+  /* Post-build, this function will contain at least the following:
 
-     - post-js-header.js          => this file
-       - sqlite3-api-prologue.js  => Bootstrapping bits for the following files
-       - common/whwasmutil.js     => Generic JS/WASM glue
-       - jaccwabyt/jaccwabyt.js   => C struct-binding glue
-       - sqlite3-api-glue.js      => glues previous parts together
-       - sqlite3-api-oo1.js       => SQLite3 OO API #1
-       - sqlite3-api-worker1.js   => Worker-based API
-       - sqlite3-vfs-helper.c-pp.js  => Utilities for VFS impls
-       - sqlite3-vtab-helper.c-pp.js => Utilities for virtual table impls
-       - sqlite3-vfs-opfs.c-pp.js => OPFS VFS
-       - sqlite3-vfs-opfs-sahpool.c-pp.js => OPFS SAHPool VFS
-       - sqlite3-vfs-opfs-wl.c-pp.js => WebLock-using OPFS VFS
-     - post-js-footer.js          => this file's epilogue
+     - post-js-header.js               => this file
+       - sqlite3-api-prologue.c-pp.js  => Bootstrapping bits for the following files
+       - common/whwasmutil.c-pp.js     => Generic JS/WASM glue
+       - jaccwabyt/jaccwabyt.c-pp.js   => C struct-binding glue
+       - sqlite3-api-glue.js           => glues previous parts together and binds the C-style API
+       - sqlite3-api-oo1.js            => SQLite3 OO API #1
+       - sqlite3-api-worker1.js        => Worker1 API
+       - sqlite3-vfs-helper.c-pp.js    => Utilities for VFS impls
+       - sqlite3-vtab-helper.c-pp.js   => Utilities for virtual table impls
+       - sqlite3-vfs-opfs.c-pp.js      => "opfs" VFS
+       - sqlite3-vfs-opfs-sahpool.c-pp.js => "opfs-sahpool" VFS
+       - sqlite3-vfs-opfs-wl.c-pp.js   => "opfs-wl" VFS
+     - post-js-footer.js               => this file's epilogue
 
      And all of that gets sandwiched between extern-pre-js.js and
      extern-post-js.js.
@@ -4879,11 +4794,11 @@ Module.runSQLite3PostLoadInit = async function(
 /* @preserve
 ** This code was built from sqlite3 version...
 **
-** SQLITE_VERSION "3.53.4"
-** SQLITE_VERSION_NUMBER 3053004
-** SQLITE_SOURCE_ID "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+** SQLITE_VERSION "3.55.0"
+** SQLITE_VERSION_NUMBER 3055000
+** SQLITE_SOURCE_ID "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985"
 **
-** Emscripten SDK: 6.0.11
+** Emscripten SDK: 7.0.5
 */
 /*
   2022-05-22
@@ -4910,12 +4825,11 @@ Module.runSQLite3PostLoadInit = async function(
 
   Documentation home page: https://sqlite.org/wasm
 */
-
 /**
-   sqlite3ApiBootstrap() is the only global symbol persistently
-   exposed by this API. It is intended to be called one time at the
-   end of the API amalgamation process and passed configuration details
-   for the current environment.
+   sqlite3ApiBootstrap() is intended to be called one time at the end
+   of the API amalgamation process, after the WASM file is loaded, and
+   passed configuration details for the current WASM environment. It
+   sets up and returns the sqlite3 namespace object.
 
    This function is not intended for client-level use. It is intended
    for use in creating bundles configured for specific WASM
@@ -4927,8 +4841,8 @@ Module.runSQLite3PostLoadInit = async function(
    away details specific to any given WASM environment, primarily so
    that it can be used without any direct dependency on
    Emscripten. (Note the default values for the config object!) The
-   config object is only honored the first time this is
-   called. Subsequent calls ignore the argument and return the same
+   config object is only honored the first time this is called.
+   Subsequent calls ignore the argument and return the same
    (configured) object which gets initialized by the first call.  This
    function will throw if any of the required config options are
    missing.
@@ -4951,11 +4865,12 @@ Module.runSQLite3PostLoadInit = async function(
      to be in `exports.__indirect_function_table`.
 
    - `bigIntEnabled`: true if BigInt support is enabled. Defaults to
-     true if `globalThis.BigInt64Array` is available, else false. Some APIs
-     will throw exceptions if called without BigInt support, as BigInt
-     is required for marshalling C-side int64 into and out of JS.
-     (Sidebar: it is technically possible to add int64 support via
-     marshalling of int32 pairs, but doing so is unduly invasive.)
+     true if `globalThis.BigInt64Array` is available, else false. Some
+     APIs are unavailable or may throw exceptions if called without
+     BigInt support, as BigInt is required for marshalling C-side
+     int64 into and out of JS.  (Sidebar: it is technically possible
+     to add int64 support via marshalling of int32 pairs, but doing so
+     is unduly invasive.)
 
    - `allocExportName`: the name of the function, in `exports`, of the
      `malloc(3)`-compatible routine for the WASM environment. Defaults
@@ -5019,17 +4934,16 @@ Module.runSQLite3PostLoadInit = async function(
    module, though.
 
    Both sqlite3ApiBootstrap.defaultConfig and
-   globalThis.sqlite3ApiConfig get deleted by sqlite3ApiBootstrap()
-   because any changes to them made after that point would have no
-   useful effect. This function also deletes itself from globalThis
-   when it's called.
+   globalThis.sqlite3ApiConfig get deleted during a successful call to
+   to this function because any changes to them made after that point
+   would have no useful effect.
 
    This function returns a Promise to the sqlite3 namespace object,
    which resolves after the async pieces of the library init are
    complete.
 */
 'use strict';
-globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
+const sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
   apiConfig = (globalThis.sqlite3ApiConfig || sqlite3ApiBootstrap.defaultConfig)
 ){
   if(sqlite3ApiBootstrap.sqlite3){ /* already initialized */
@@ -5658,7 +5572,11 @@ globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
        lead bytes of that buffer do not hold a SQLite3 database header,
        else it returns without side effects.
 
-       Added in 3.44.
+       Added in 3.44. As of 3.54 in SEE builds it performs only a
+       rudimentary length check and does not fail for invalid header
+       bytes, under the assumption that the input may be an encrypted
+       db. We cannot unambiguously distinguish an encrypted db from
+       garbage bytes.
     */
     affirmDbHeader: function(bytes){
       if(bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
@@ -5678,7 +5596,8 @@ globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
        database. It only examines the size and header, but further
        checks may be added in the future.
 
-       Added in 3.44.
+       Added in 3.44. See notes in affirmDbHeader() regarding SEE
+       builds.
     */
     affirmIsDb: function(bytes){
       if(bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
@@ -7049,7 +6968,6 @@ globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
      objects...
   */
   delete globalThis.sqlite3ApiConfig;
-  delete globalThis.sqlite3ApiBootstrap;
   delete sqlite3ApiBootstrap.defaultConfig;
   return sqlite3.asyncPostInit().then((s)=>{
     if( 'undefined'!==typeof sqlite3InitScriptInfo/* from post-js-header.js */ ){
@@ -7065,7 +6983,7 @@ globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
 }/*sqlite3ApiBootstrap()*/;
 
 /**
-  globalThis.sqlite3ApiBootstrap.initializers is an internal detail
+  sqlite3ApiBootstrap.initializers is an internal detail
   used by the various pieces of the sqlite3 API's amalgamation
   process. It must not be modified by client code except when plugging
   such code into the amalgamation process.
@@ -7081,15 +6999,15 @@ globalThis.sqlite3ApiBootstrap = async function sqlite3ApiBootstrap(
   utilized until the whwasmutil.js part is plugged in via
   sqlite3-api-glue.js.
 */
-globalThis.sqlite3ApiBootstrap.initializers = [];
+sqlite3ApiBootstrap.initializers = [];
 
 /**
-  globalThis.sqlite3ApiBootstrap.initializersAsync is an internal detail
+  sqlite3ApiBootstrap.initializersAsync is an internal detail
   used by the sqlite3 API's amalgamation process. It must not be
   modified by client code except when plugging such code into the
   amalgamation process.
 
-  The counterpart of globalThis.sqlite3ApiBootstrap.initializers,
+  The counterpart of sqlite3ApiBootstrap.initializers,
   specifically for initializers which are asynchronous. All entries in
   this list must be either async functions, non-async functions which
   return a Promise, or a Promise. Each function in the list is called
@@ -7101,10 +7019,10 @@ globalThis.sqlite3ApiBootstrap.initializers = [];
 
   This list is not processed until the client calls
   sqlite3.asyncPostInit(). This means, for example, that intializers
-  added to globalThis.sqlite3ApiBootstrap.initializers may push entries to
+  added to sqlite3ApiBootstrap.initializers may push entries to
   this list.
 */
-globalThis.sqlite3ApiBootstrap.initializersAsync = [];
+sqlite3ApiBootstrap.initializersAsync = [];
 
 /**
    Client code may assign sqlite3ApiBootstrap.defaultConfig an
@@ -7115,18 +7033,18 @@ globalThis.sqlite3ApiBootstrap.initializersAsync = [];
    an environment-suitable configuration without having to define a new
    global-scope symbol.
 */
-globalThis.sqlite3ApiBootstrap.defaultConfig = Object.create(null);
+sqlite3ApiBootstrap.defaultConfig = Object.create(null);
 
 /**
    Placeholder: gets installed by the first call to
-   globalThis.sqlite3ApiBootstrap(). However, it is recommended that the
+   sqlite3ApiBootstrap(). However, it is recommended that the
    caller of sqlite3ApiBootstrap() capture its return value and delete
-   globalThis.sqlite3ApiBootstrap after calling it. It returns the same
+   sqlite3ApiBootstrap after calling it. It returns the same
    value which will be stored here.
 */
-globalThis.sqlite3ApiBootstrap.sqlite3 = undefined;
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
-  sqlite3.version = {"libVersion": "3.53.4", "libVersionNumber": 3053004, "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc","downloadVersion": 3530400,"scm":{ "sha3-256": "bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc","branch": "branch-3.53","tags": "release version-3.53.4","datetime": "2026-07-24T19:02:57.525Z"}};
+sqlite3ApiBootstrap.sqlite3 = undefined;
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+  sqlite3.version = {"libVersion": "3.55.0", "libVersionNumber": 3055000, "sourceId": "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985","downloadVersion": 3550000,"scm":{ "sha3-256": "c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985","branch": "trunk","tags": "release major-release version-3.55.0","datetime": "2026-12-07T14:18:39.794Z"}};
 });
 /**
   2022-07-08
@@ -7150,15 +7068,15 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
   and SQLite:
 
-  https://sqlite.org
+  https://sqlite.org/src/dir/ext/wasm/common
 
   This file is kept in sync between both of those trees.
 
   This build was generated using:
 
-  ./c-pp -o js/whwasmutil.js -@policy=error wasmutil/whwasmutil.c-pp.js
+  ./c-pp -o ./bld/sqlite3-api.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly ./bld/sqlite3-license-version.js api/sqlite3-api-prologue.c-pp.js ./bld/sqlite3-api-build-version.js common/whwasmutil.c-pp.js jaccwabyt/jaccwabyt.c-pp.js api/sqlite3-api-glue.c-pp.js api/sqlite3-api-oo1.c-pp.js api/sqlite3-api-worker1.c-pp.js api/sqlite3-vfs-helper.c-pp.js api/sqlite3-vtab-helper.c-pp.js api/sqlite3-vfs-kvvfs.c-pp.js api/opfs-common-shared.c-pp.js api/sqlite3-vfs-opfs.c-pp.js api/sqlite3-vfs-opfs-sahpool.c-pp.js api/sqlite3-vfs-opfs-wl.c-pp.js
 
-  by libcmpp 2.x 2fc4afc31f6505c27b9c34988973a2bd9b157d559247cdd26868ae75632c3a5e @ 2025-11-16 23:03:27.352 UTC
+  by libcmpp 2.0.x 8d8c04a3fafae2f13182be91e517a5a7d0a2d93da3232d7b0fbaeaff2f2e5b09 @ 2026-11-14 20:55:04.664 UTC
 */
 /**
    The primary goal of this function is to provide JS/WASM utility
@@ -7168,30 +7086,31 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
    that end, it populates the given object with various WASM-specific
    APIs. These APIs work with both 32- and 64-bit WASM builds.
 
+   This function is intended to be called after a WASM module has been
+   loaded, passed some of that module's state as described in the
+   following docs. Its arugment is both a configuration object and
+   a target which gets filled out with many new members.
+
    Forewarning: this API explicitly targets only browser environments.
    If a given non-browser environment has the capabilities needed for
    a given feature (e.g. TextEncoder), great, but it does not go out
    of its way to account for them and does not provide compatibility
    crutches for them. That said: no specific incompatibilities with,
-   e.g., node.js are known (whereas it is known that some folks
-   use this with node.js).
+   e.g., node.js are known (whereas it is known that some folks use
+   this with node.js via the sqlite3.org JS/WASM bindings).
 
    Intended usage:
 
    ```
-   const target = {}; // ... some object ...
-   globalThis.WhWasmUtilInstaller(target);
-   delete globalThis.WhWasmUtilInstaller;
+   const target = { ...see config options below... };
+   import {default as whw} from "./whwasmutil.mjs";
+   whw(target);
    ```
 
    The `target` object then holds the APIs. The caller may set certain
    properties on it, before calling this, to configure it, as
    documented below.
 
-   The global-scope symbol for this function is intended only to
-   provide an easy way to make it available to 3rd-party scripts and
-   "should" be deleted after calling it. That symbol is _not_ used
-   within the library.
 
    It currently offers alternatives to the following
    Emscripten-generated APIs:
@@ -7233,11 +7152,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
    How to install...
 
-   Passing an object to this function will install this library's
-   functionality into that object. It returns its argument.
+   Passing an object to this function both pulls the configuration
+   from that object and installs this library's functionality into
+   that object. It returns its argument.  It throws for various error
+   conditions, such as missing required config info (see below).
 
-   After installation, client code "should" delete this function's
-   global symbol (if any).
 
    This code requires that the target object have the following
    properties, though they needn't be available until the first time
@@ -7249,8 +7168,10 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      contain the symbols exported by the WASM module associated with
      this code. In an Enscripten environment it must be set to
      `Module['asm']` (versions <=3.1.43) or `wasmExports` (versions
-     >=3.1.44). The exports object must contain a minimum of the
-     following symbols:
+     >=3.1.44). For WASI-SDK (or similar) builds, assigning
+     (target.instance=X.instance) suffices, where X is the result of
+     WebAssembly.instantiate(). The exports object must contain a
+     minimum of the following symbols:
 
      - `memory`: a WebAssembly.Memory object representing the WASM
        memory. _Alternately_, the `memory` property can be set as
@@ -7264,10 +7185,15 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        `installFunction()` is called and the table cannot grow.
 
    - `functionTable`: WebAssembly.Table object holding the indirect
-     function call table.  If not set then
-     `exports.__indirect_function_table` is assumed. Achtung: this
-     property gets replaced by a function with the same name (because
-     this API used that name before this config option was added).
+     function call table or a function which must return one. If not
+     set then `exports.__indirect_function_table` is assumed (and must
+     be set). If it is set and is not a function, it is replaced by a
+     function with the same name, and which returns that object,
+     because this API used that name before this config option was
+     added. If it is set to a function then it MUST return a
+     WebAssembly.Table object and MUST return the same instance on
+     each call (but it may defer any fetching/initialization until its
+     first call and may throw on error).
 
    In order to simplify downstream usage, if `target.exports` is not
    set when this is called then a property access interceptor
@@ -7286,6 +7212,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
    the BigInt type is not sufficient for full int64 integration with
    WASM: the target WASM file must also have been built with that
    support. In Emscripten that's done using the `-sWASM_BIGINT` flag.
+   On WASI-SDK use --target-wasm64-wasi.
 
    Some optional APIs require that the target have the following
    methods:
@@ -7301,6 +7228,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      null/0 (for which it must be a no-op). In Emscripten this is
      conventionally made available via `Module['_free']`.
 
+   These are commonly injected by exporting the C library's malloc()
+   and free(). With WASI-SDK that's (--export=malloc --export=free) and
+   in Emscripten it's -SEXPORTED_FUNCTIONS=_malloc,_free.  However,
+   any compliant allocators will do.
+
    APIs which require allocation routines are explicitly documented as
    such and/or have "alloc" in their names.
 
@@ -7312,7 +7244,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       set, it gets set to whatever this code thinks the pointer size
       is.  Modifying it after this call has no effect. A reliable
       way to get this value is (typeof X()), where X is a function
-      from target.exports which returns an innocuous pointer.
+      from target.exports which returns an innocuous const pointer.
+      The typeof will be 'number' on 32-bit builds and 'bigint'
+      on 64-bit.
 
    - `pointerSize`: if set, it must be one of 4 or 8 and must
       correspond to the value of `pointerIR`. If not set, it gets set
@@ -7320,8 +7254,13 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       `pointerIR` is 'i64'). If `pointerSize` is set but `pointerIR`
       is not, `pointerIR` gets set appropriately, and vice versa.
 
-   When building with Emscripten's -sMEMORY64=1, `pointerIR` must be
-   set to 'i64' and/or `pointerSize` must be set to 8.
+   - `logger`: optional object with `debug`, `warn`, and/or `error`
+      properties which behave like their same-named counterparts in
+      the global console object. The default uses the console API
+      with a file-local prefix on each message.
+
+   When building with Emscripten's --target=wasm64, `pointerIR` must
+   be set to 'i64' and/or `pointerSize` must be set to 8.
 
    After calling this, the pointerIR and pointerSize properties are
    replaced with a read-only Object member named target.ptr. It
@@ -7342,8 +7281,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
    - `add(...args)` = performs "pointer arithmetic" (`wasmPtr+offset`
      does not work in 64-bit builds unless all operands are of type
      BigInt). Adds up all of its arguments, accounting for whether
-     each is a Number of BigInt, and returns either a Number or
-     BigInt.
+     each is a Number of BigInt, and returns either a value of the
+     same type as `this.null`.
 
    - `addn(...args)` = like `add()` but always returns its result as a
      Number. Equivalent to Number(add(...)).
@@ -7355,17 +7294,22 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      newly-created (or config-provided) target. The current approach
      seemed better at the time.
 */
-'use strict';
-globalThis.WhWasmUtilInstaller =
-function WhWasmUtilInstaller(target){
-  'use strict';
+const WhWasmUtilInstaller = function WhWasmUtilInstaller(target){
   if(undefined===target.bigIntEnabled){
     target.bigIntEnabled = !!globalThis['BigInt64Array'];
   }
+  const LOGPREFIX = "common/whwasmutil.c-pp.js:";
 
   /** Throws a new Error, the message of which is the concatenation of
-      all args with a space between each. */
-  const toss = (...args)=>{throw new Error(args.join(' '))};
+      a file-local prefix and all args with a space between each. */
+  const toss = (...args)=>{
+    throw new Error(LOGPREFIX+" "+args.join(' '))
+  };
+
+  const warn = target.logger?.warn
+        || ((...args)=>console.warn(LOGPREFIX,...args));
+  const debug = target.logger?.debug
+        || ((...args)=>console.debug(LOGPREFIX,...args));
 
   if( !target.pointerSize && !target.pointerIR
       && target.alloc && target.dealloc ){
@@ -7398,7 +7342,7 @@ function WhWasmUtilInstaller(target){
       throws complaining that BigInt is not enabled. */
   const __BigInt = target.bigIntEnabled
         ? (v)=>BigInt(v || 0)
-        : (v)=>toss("BigInt support is disabled in this build.");
+        : toss("BigInt support is disabled in this build.");
 
   const __Number = (v)=>Number(v||0)/*treat undefined the same as null*/;
 
@@ -7430,11 +7374,21 @@ function WhWasmUtilInstaller(target){
      addition/subtraction expressions (which we frequently need for
      calculating pointer offsets).
   */
-  const __ptrAdd = function(...args){
-    let rc = __asPtrType(0);
-    for(const v of args) rc += __asPtrType(v);
-    return rc;
-  };
+  const __ptrAdd = (4 === __ptrSize)
+        ? function(a, b){
+          if(2 === arguments.length) return (Number(a || 0) + Number(b || 0)) | 0;
+          let rc = 0;
+          for(let i = 0; i < arguments.length; ++i) rc += Number(arguments[i] || 0);
+          return rc | 0;
+        }
+        : function(a, b){
+          if(2 === arguments.length) return BigInt(a || 0) + BigInt(b || 0);
+          let rc = 0n;
+          for(let i = 0; i < arguments.length; ++i) rc += BigInt(arguments[i] || 0);
+          return rc;
+        };
+
+  const nu = (...args)=>Object.assign(Object.create(null),...args);
 
   /** Set up target.ptr... */
   {
@@ -7451,19 +7405,13 @@ function WhWasmUtilInstaller(target){
         set: ()=>toss("ptr["+name+"] is read-only.")
       });
       return f;
-    })(
-      'null', __NullPtr
-    )(
-      'size', __ptrSize
-    )(
-      'ir', __ptrIR
-    )(
-      'coerce', __asPtrType
-    )(
-      'add', __ptrAdd
-    )(
-      'addn', (4===__ptrIR) ? __ptrAdd : (...args)=>Number(__ptrAdd(...args))
-    );
+    })
+    ('null', __NullPtr)
+    ('size', __ptrSize)
+    ('ir', __ptrIR)
+    ('coerce', __asPtrType)
+    ('add', __ptrAdd)
+    ('addn', (4===__ptrIR) ? __ptrAdd : (...args)=>Number(__ptrAdd(...args)));
   }
 
   if(!target.exports){
@@ -7475,12 +7423,9 @@ function WhWasmUtilInstaller(target){
 
   /** Stores various cached state. */
   const cache = Object.create(null);
-  /** Previously-recorded size of cache.memory.buffer, noted so that
-      we can recreate the view objects if the heap grows. */
-  cache.heapSize = 0;
   /** WebAssembly.Memory object extracted from target.memory or
-      target.exports.memory the first time heapWrappers() is
-      called. */
+      target.exports.memory the first time __HEAPx() is called is used
+      (see __HEAP8, __HEAP32, etc.). */
   cache.memory = null;
   /** uninstallFunction() puts table indexes in here for reuse and
       installFunction() extracts them. */
@@ -7490,15 +7435,25 @@ function WhWasmUtilInstaller(target){
   */
   cache.scopedAlloc = [];
 
-  /** Push the pointer ptr to the current cache.scopedAlloc list
-      (which must already exist) and return ptr. */
-  cache.scopedAlloc.pushPtr = (ptr)=>{
-    cache.scopedAlloc[cache.scopedAlloc.length-1].push(ptr);
+  /** Push the non-function pointer ptr to the current
+      cache.scopedAlloc list (which must already exist) and return
+      ptr. */
+  cache.scopedAlloc.pushPtr = (ptr) => {
+    const top = cache.scopedAlloc[cache.scopedAlloc.length - 1];
+    if( top ) top.ptr.push(ptr);
     return ptr;
   };
 
+  /** Push the given indirect function table pointer to the current
+      cache.scopedAlloc object (which must already exist) and return
+      it. */
+  cache.scopedAlloc.pushFuncPtr = (indirectFuncPtr) => {
+    const top = cache.scopedAlloc[cache.scopedAlloc.length - 1];
+    if( top ) top.func.push(indirectFuncPtr);
+    return indirectFuncPtr;
+  };
   cache.utf8Decoder = new TextDecoder();
-  cache.utf8Encoder = new TextEncoder('utf-8');
+  cache.utf8Encoder = new TextEncoder();
 
   /**
      For the given IR-like string in the set ('i8', 'i16', 'i32',
@@ -7520,51 +7475,128 @@ function WhWasmUtilInstaller(target){
   };
 
   /**
-     If (cache.heapSize !== cache.memory.buffer.byteLength), i.e. if
-     the heap has grown since the last call, updates cache.HEAPxyz.
-     Returns the cache object.
+     The first time this is invoked, it sets up cache.memory, throwing
+     if neither target.memory nor target.exports.memory are a
+     WebAssembly.Memory object. It replaces itself with a function
+     which simply returns cache.memory then returns cache.memory.
+
+     i.e. throws on the first call (only) if no Memory is available,
+     else returns that Memory object.
   */
-  const heapWrappers = function(){
-    if(!cache.memory){
+  let __Memory = ()=>{
+    if( !cache.memory ){
       cache.memory = (target.memory instanceof WebAssembly.Memory)
         ? target.memory : target.exports.memory;
-    }else if(cache.heapSize === cache.memory.buffer.byteLength){
-      return cache;
-    }
-    // heap is newly-acquired or has been resized....
-    const b = cache.memory.buffer;
-    cache.HEAP8 = new Int8Array(b); cache.HEAP8U = new Uint8Array(b);
-    cache.HEAP16 = new Int16Array(b); cache.HEAP16U = new Uint16Array(b);
-    cache.HEAP32 = new Int32Array(b); cache.HEAP32U = new Uint32Array(b);
-    cache.HEAP32F = new Float32Array(b); cache.HEAP64F = new Float64Array(b);
-    if(target.bigIntEnabled){
-      if( 'undefined'!==typeof BigInt64Array ){
-        cache.HEAP64 = new BigInt64Array(b); cache.HEAP64U = new BigUint64Array(b);
-      }else{
-        toss("BigInt support is enabled, but the BigInt64Array type is missing.");
+      if( !(cache.memory instanceof WebAssembly.Memory) ){
+        toss("Missing target.memory or target.exports.memory",
+             "WebAssembly.Memory object.");
       }
     }
-    cache.heapSize = b.byteLength;
-    return cache;
-  };
+    //warn("cache.memory =",cache.memory);
+    __Memory = ()=>cache.memory;
+    return cache.memory;
+  }
 
-  /** Convenience equivalent of this.heapForSize(8,false). */
-  target.heap8 = ()=>heapWrappers().HEAP8;
+  /* True if TypedArray view needs to be created or reinitialized. */
+  const memoryViewNeedsUpdate = (view)=>
+        view?.byteLength !== __Memory().buffer.byteLength;
 
-  /** Convenience equivalent of this.heapForSize(8,true). */
-  target.heap8u = ()=>heapWrappers().HEAP8U;
+  /*
+    __HEAPx each return a TypeArray view of cache.memory.  These
+    lazily initialize both cache.memory and cache._viewX, and update
+    the view if cache.memory grows. Don't use these in a loop: get a
+    handle before the loop.
 
-  /** Convenience equivalent of this.heapForSize(16,false). */
-  target.heap16 = ()=>heapWrappers().HEAP16;
+    __HEAPx.shift is the number of bits which pointers must be
+    right-shifted when using them as an index for this heap.
+  */
+  const __HEAP8 = ()=>(memoryViewNeedsUpdate(cache._view8)
+                       ? (cache._view8=new Int8Array(cache.memory.buffer))
+                       : cache._view8);
+  const __HEAP8U = ()=>(memoryViewNeedsUpdate(cache._view8u)
+                        ? (cache._view8u=new Uint8Array(cache.memory.buffer))
+                        : cache._view8u);
+  __HEAP8.shift = __HEAP8U.shift = 0;
 
-  /** Convenience equivalent of this.heapForSize(16,true). */
-  target.heap16u = ()=>heapWrappers().HEAP16U;
+  const __HEAP16 = ()=>(memoryViewNeedsUpdate(cache._view16)
+                        ? (cache._view16=new Int16Array(cache.memory.buffer))
+                        : cache._view16);
+  const __HEAP16U = ()=>(memoryViewNeedsUpdate(cache._view16u)
+                         ? (cache._view16u=new Uint16Array(cache.memory.buffer))
+                         : cache._view16u);
+  __HEAP16.shift = __HEAP16U.shift = 1;
 
-  /** Convenience equivalent of this.heapForSize(32,false). */
-  target.heap32 = ()=>heapWrappers().HEAP32;
+  const __HEAP32 = ()=>(memoryViewNeedsUpdate(cache._view32)
+                        ? (cache._view32=new Int32Array(cache.memory.buffer))
+                        : cache._view32);
+  const __HEAP32U = ()=>(memoryViewNeedsUpdate(cache._view32u)
+                         ? (cache._view32u=new Uint32Array(cache.memory.buffer))
+                         : cache._view32u);
+  __HEAP32.shift = __HEAP32U.shift = 2;
 
-  /** Convenience equivalent of this.heapForSize(32,true). */
-  target.heap32u = ()=>heapWrappers().HEAP32U;
+  const __HEAP64 = (target.bigIntEnabled && ('undefined'!==typeof BigInt64Array))
+        ? ()=>(memoryViewNeedsUpdate(cache._view64)
+               ? (cache._view64=new BigInt64Array(cache.memory.buffer))
+               : cache._view64)
+        : ()=>toss("BigInt64Array is not available.")
+  const __HEAP64U = (target.bigIntEnabled && ('undefined'!==typeof BigUint64Array))
+    ? ()=>(memoryViewNeedsUpdate(cache._view64u)
+           ? (cache._view64u=new BigUint64Array(cache.memory.buffer))
+           : cache._view64u)
+        : ()=>toss("BigUint64Array is not available.");
+  __HEAP64.shift = __HEAP64U.shift = 3;
+
+  const __HEAP32F = ()=>(memoryViewNeedsUpdate(cache._view32f)
+                         ? (cache._view32f=new Float32Array(cache.memory.buffer))
+                         : cache._view32f);
+  __HEAP32F.shift = 2;
+  const __HEAP64F = ('undefined'!==typeof Float64Array)
+        ? ()=>(memoryViewNeedsUpdate(cache._view64f)
+               ? (cache._view64f=new Float64Array(cache.memory.buffer))
+               : cache._view64f)
+        : ()=>toss("Float64Array is not available.");
+  __HEAP64F.shift = 3;
+
+  /* Map of IR (and internal pseudo-IR) values to __HEAPx funcs. */
+  const __typeToHeap = function(type){
+    return this[type] || toss("Unknown type ID:",type);
+  }.bind(Object.freeze(Object.seal(
+    nu({
+      i1: __HEAP8, i8: __HEAP8,
+      //i1u: __HEAP8,  u8: __HEAP8U,
+      i16: __HEAP16, //u16: __HEAP16U,
+      i32: __HEAP32, //u32: __HEAP32U,
+      i64: __HEAP64, //u64: __HEAP64U,
+      f32: __HEAP32F,
+      f64: __HEAP64F,
+      double: __HEAP64F
+    })
+  )));
+
+  /** Convenience (and faster) equivalent of this.heapForSize(8,false). */
+  target.heap8 = __HEAP8;
+  /** Convenience (and faster) equivalent of this.heapForSize(8,true). */
+  target.heap8u = __HEAP8U;
+  /** Convenience (and faster) equivalent of this.heapForSize(16,false). */
+  target.heap16 = __HEAP16;
+  /** Convenience (and faster) equivalent of this.heapForSize(16,true). */
+  target.heap16u = __HEAP16U;
+  /** Convenience (and faster) equivalent of this.heapForSize(32,false). */
+  target.heap32 = __HEAP32;
+  /** Convenience (and faster) equivalent of this.heapForSize(32,true). */
+  target.heap32u = __HEAP32U;
+  /** Convenience (and faster) equivalent of this.heapForSize(64,false).
+      Throws if BigInt support is not enabled. */
+  target.heap64 = __HEAP64;
+  /** Convenience (and faster) equivalent of this.heapForSize(64,true).
+      Throws if BigInt support is not enabled. */
+  target.heap64u = __HEAP64U;
+  /** Convenience (and faster) equivalent of
+   * this.heapForSize(Float32Array). */
+  target.heap32f = __HEAP32F;
+  /** Convenience (and faster) equivalent of
+   * this.heapForSize(Float64Array). */
+  target.heap64f = __HEAP64F;
 
   /**
      Requires n to be one of:
@@ -7593,38 +7625,33 @@ function WhWasmUtilInstaller(target){
      Throws if passed an invalid n.
   */
   target.heapForSize = function(n,unsigned = true){
-    let ctor;
-    const c = (cache.memory && cache.heapSize === cache.memory.buffer.byteLength)
-          ? cache : heapWrappers();
     switch(n){
-        case Int8Array: return c.HEAP8; case Uint8Array: return c.HEAP8U;
-        case Int16Array: return c.HEAP16; case Uint16Array: return c.HEAP16U;
-        case Int32Array: return c.HEAP32; case Uint32Array: return c.HEAP32U;
-        case 8:  return unsigned ? c.HEAP8U : c.HEAP8;
-        case 16: return unsigned ? c.HEAP16U : c.HEAP16;
-        case 32: return unsigned ? c.HEAP32U : c.HEAP32;
-        case 64:
-          if(c.HEAP64) return unsigned ? c.HEAP64U : c.HEAP64;
-          break;
-        default:
-          if(target.bigIntEnabled){
-            if(n===globalThis['BigUint64Array']) return c.HEAP64U;
-            else if(n===globalThis['BigInt64Array']) return c.HEAP64;
-            break;
-          }
+      case 8:  return unsigned ? __HEAP8U() : __HEAP8();
+      case 16: return unsigned ? __HEAP16U() : __HEAP16();
+      case 32: return unsigned ? __HEAP32U() : __HEAP32();
+      case 64: return unsigned ? __HEAP64U() : __HEAP64();
+      case Int8Array: return __HEAP8();
+      case Uint8Array: return __HEAP8U();
+      case Int16Array: return __HEAP16();
+      case Uint16Array: return __HEAP16U();
+      case Int32Array: return __HEAP32();
+      case Uint32Array: return __HEAP32U();
+      default:
+        if(n===globalThis['BigUint64Array']) return __HEAP64U();
+        else if(n===globalThis['BigInt64Array']) return __HEAP64();
+        else if(n===globalThis['Float32Array']) return __HEAP32F();
+        else if(n===globalThis['Float64Array']) return __HEAP64F();
+        toss("Invalid heapForSize() size: expecting 8, 16, 32,",
+             "or (if BigInt is enabled) 64, or a TypedArray constructor.");
     }
-    toss("Invalid heapForSize() size: expecting 8, 16, 32,",
-         "or (if BigInt is enabled) 64.");
   };
-
-  const __funcTable = target.functionTable;
-  delete target.functionTable;
 
   /**
      Returns the WASM-exported "indirect function table".
   */
-  target.functionTable = __funcTable
-    ? ()=>__funcTable
+  if( !(target.functionTable instanceof Function) ){
+    target.functionTable = target.functionTable
+      ? ((origFuncTable)=>{return ()=>origFuncTable})(target.functionTable)
     : ()=>target.exports.__indirect_function_table
     /** -----------------^^^^^ "seems" to be a standardized export name.
         From Emscripten release notes from 2020-09-10:
@@ -7634,6 +7661,7 @@ function WhWasmUtilInstaller(target){
         We must delay access to target.exports until after the library
         is bootstrapped.
     */;
+  }
 
   /**
      Given a function pointer, returns the WASM function table entry
@@ -7642,7 +7670,7 @@ function WhWasmUtilInstaller(target){
   */
   target.functionEntry = function(fptr){
     const ft = target.functionTable();
-    //console.debug("functionEntry(",arguments,")", __asPtrType(fptr));
+    //debug("functionEntry(",arguments,")", __asPtrType(fptr));
     //-sMEMORY64=1: we get a BigInt fptr and ft.get() wants a BigInt.
     //-sMEMORY64=2: we get a Number fptr and ft.get() wants a Number.
     return fptr < ft.length ? ft.get(__asPtrType(fptr)) : undefined;
@@ -7826,7 +7854,7 @@ function WhWasmUtilInstaller(target){
       /*this will only work if func is a WASM-exported function*/
       ft.set(ptr, func);
       if(scoped){
-        cache.scopedAlloc.pushPtr(ptr);
+        cache.scopedAlloc.pushFuncPtr(ptr);
       }
       return ptr;
     }catch(e){
@@ -7840,7 +7868,7 @@ function WhWasmUtilInstaller(target){
       const fptr = target.jsFuncToWasm(func, sig);
       ft.set(ptr, fptr);
       if(scoped){
-        cache.scopedAlloc.pushPtr(ptr);
+        cache.scopedAlloc.pushFuncPtr(ptr);
       }
     }catch(e){
       if(ptr===oldLen) cache.freeFuncIndexes.push(oldLen);
@@ -7970,38 +7998,27 @@ function WhWasmUtilInstaller(target){
      ACHTUNG #2: ptr may be a BigInt (and generally will be in 64-bit
      builds) but this function must coerce it into a Number in order
      to access the heap's contents. Ergo: BitInts outside of the
-     (extrardinarily genereous) address range exposed to browser-side
+     (extrardinarily generous) address range exposed to browser-side
      WASM may cause misbehavior.
 
      See also: poke()
   */
-  target.peek = function f(ptr, type='i8'){
-    if(type.endsWith('*')) type = __ptrIR;
-    const c = (cache.memory && cache.heapSize === cache.memory.buffer.byteLength)
-          ? cache : heapWrappers();
-    const list = Array.isArray(ptr) ? [] : undefined;
-    let rc;
-    do{
-      if(list) ptr = arguments[0].shift();
-      switch(type){
-          case 'i1':
-          case 'i8': rc = c.HEAP8[Number(ptr/*tag:64bit*/)>>0]; break;
-          case 'i16': rc = c.HEAP16[Number(ptr/*tag:64bit*/)>>1]; break;
-          case 'i32': rc = c.HEAP32[Number(ptr/*tag:64bit*/)>>2]; break;
-          case 'float': case 'f32': rc = c.HEAP32F[Number(ptr/*tag:64bit*/)>>2]; break;
-          case 'double': case 'f64': rc = Number(c.HEAP64F[Number(ptr/*tag:64bit*/)>>3]); break;
-          case 'i64':
-            if(c.HEAP64){
-              rc = __BigInt(c.HEAP64[Number(ptr/*tag:64bit*/)>>3]);
-              break;
-            }
-            /* fallthru */
-          default:
-            toss('Invalid type for peek():',type);
+  target.peek = function(ptr, type = 'i8') {
+    if( type.endsWith('*') ) type = __ptrIR;
+    const heaper = __typeToHeap(type), heap = heaper();
+    if( Array.isArray(ptr) ){
+      const res = new Array(ptr.length);
+      for (let i = 0; i < ptr.length; ++i) {
+        const p = Number(ptr[i]);
+        res[i] = (__HEAP64===heaper)
+          ? __BigInt(heap[p >> heaper.shift])
+          : Number(heap[p >> heaper.shift]);
       }
-      if(list) list.push(rc);
-    }while(list && arguments[0].length);
-    return list || rc;
+      return res;
+    }
+    return (__HEAP64===heaper)
+          ? __BigInt(heap[Number(ptr) >> heaper.shift])
+          : Number(heap[Number(ptr) >> heaper.shift]);
   };
 
   /**
@@ -8023,25 +8040,14 @@ function WhWasmUtilInstaller(target){
   */
   target.poke = function(ptr, value, type='i8'){
     if (type.endsWith('*')) type = __ptrIR;
-    const c = (cache.memory && cache.heapSize === cache.memory.buffer.byteLength)
-          ? cache : heapWrappers();
-    for(const p of (Array.isArray(ptr) ? ptr : [ptr])){
-      switch (type) {
-          case 'i1':
-          case 'i8': c.HEAP8[Number(p/*tag:64bit*/)>>0] = value; continue;
-          case 'i16': c.HEAP16[Number(p/*tag:64bit*/)>>1] = value; continue;
-          case 'i32': c.HEAP32[Number(p/*tag:64bit*/)>>2] = value; continue;
-          case 'float': case 'f32': c.HEAP32F[Number(p/*tag:64bit*/)>>2] = value; continue;
-          case 'double': case 'f64': c.HEAP64F[Number(p/*tag:64bit*/)>>3] = value; continue;
-          case 'i64':
-            if(c.HEAP64){
-              c.HEAP64[Number(p/*tag:64bit*/)>>3] = __BigInt(value);
-              continue;
-            }
-            /* fallthru */
-          default:
-            toss('Invalid type for poke(): ' + type);
+    const heaper = __typeToHeap(type), heap = heaper();
+    if( __HEAP64===heaper && 'bigint'!==typeof value ) value = __BigInt(value);
+    if( Array.isArray(ptr) ){
+      for(const p of (Array.isArray(ptr) ? ptr : [ptr])){
+        heap[Number(ptr/*tag:64bit*/) >> heaper.shift] = value;
       }
+    }else{
+      heap[Number(ptr) >> heaper.shift] = value;
     }
     return this;
   };
@@ -8081,16 +8087,33 @@ function WhWasmUtilInstaller(target){
   /** i16 variant of poke8(). */
   target.poke16 = (ptr, value)=>target.poke(ptr, value, 'i16');
   /** i32 variant of peek8(). */
-  target.peek32 = (...ptr)=>target.peek( (1===ptr.length ? ptr[0] : ptr), 'i32' );
+  target.peek32 = function(ptr){
+    if( 'number' === typeof ptr && 1 === arguments.length ) {
+      /* Fast-path common case. */
+      return __HEAP32()[ptr >> 2];
+    }
+    return target.peek(1 === arguments.length
+                       ? ptr
+                       : Array.from(arguments), 'i32');
+  };
   /** i32 variant of poke8(). */
-  target.poke32 = (ptr, value)=>target.poke(ptr, value, 'i32');
+  target.poke32 = (ptr, value)=>{
+    /* Fast-path common case. */
+    if( 'number' === typeof ptr ){
+      __HEAP32()[ptr >> 2] = value;
+      return target;
+    }
+    return target.poke(ptr, value, 'i32');
+  };
   /** i64 variant of peek8(). Will throw if this build is not
       configured for BigInt support. */
-  target.peek64 = (...ptr)=>target.peek( (1===ptr.length ? ptr[0] : ptr), 'i64' );
+  target.peek64 = (ptr)=>target.peek( (1===ptr.length ? ptr[0] : ptr), 'i64' );
+
   /** i64 variant of poke8(). Will throw if this build is not
       configured for BigInt support. Note that this returns
       a BigInt-type value, not a Number-type value. */
   target.poke64 = (ptr, value)=>target.poke(ptr, value, 'i64');
+
   /** f32 variant of peek8(). */
   target.peek32f = (...ptr)=>target.peek( (1===ptr.length ? ptr[0] : ptr), 'f32' );
   /** f32 variant of poke8(). */
@@ -8110,8 +8133,8 @@ function WhWasmUtilInstaller(target){
   target.setPtrValue = target.pokePtr;
 
   /**
-     Returns true if the given value appears to be legal for use as
-     a WASM pointer value. Its _range_ of values is not (cannot be)
+     Returns true if the given value appears to be legal for use as a
+     WASM pointer value. Its _range_ of values is not (cannot be)
      validated except to ensure that it is a 32-bit integer with a
      value of 0 or greater. Likewise, it cannot verify whether the
      value actually refers to allocated memory in the WASM heap.
@@ -8122,7 +8145,7 @@ function WhWasmUtilInstaller(target){
      integer arguments.
   */
   target.isPtr32 = (ptr)=>(
-    'number'===typeof ptr && ptr>=0 && ptr===(ptr|0)
+    'number'===typeof ptr && ptr===(ptr>>>0)
   );
 
   /** 64-bit counterpart of isPtr32() and falls back to that function
@@ -8142,16 +8165,14 @@ function WhWasmUtilInstaller(target){
      refers to a NUL-terminated C-style string encoded as UTF-8.
      Returns the length, in bytes, of the string, as for `strlen(3)`.
      As a special case, if !ptr or if it's not a pointer then it
-     returns `null`. Throws if ptr is out of range for
-     target.heap8u().
+     returns `null`. Results are undefined if no NUL is found. Throws
+     if ptr is out of range for target.heap8u().
   */
   target.cstrlen = function(ptr){
-    if(!ptr || !target.isPtr/*64*/(ptr)) return null;
-    ptr = Number(ptr) /*tag:64bit*/;
-    const h = heapWrappers().HEAP8U;
-    let pos = ptr;
-    for( ; h[pos] !== 0; ++pos ){}
-    return pos - ptr;
+    if(!ptr || !target.isPtr(ptr)) return null;
+    ptr = Number(ptr);
+    const end = __HEAP8U().indexOf(0, ptr);
+    return end < 0 ? null : end - ptr;
   };
 
   /** Internal helper to use in operations which need to distinguish
@@ -8218,7 +8239,7 @@ function WhWasmUtilInstaller(target){
   target.cstrToJs = function(ptr){
     const n = target.cstrlen(ptr);
     return n
-      ? typedArrayToString(heapWrappers().HEAP8U, Number(ptr), Number(ptr)+n)
+      ? typedArrayToString(__HEAP8U(), Number(ptr), Number(ptr)+n)
       : (null===n ? n : "");
   };
 
@@ -8352,7 +8373,7 @@ function WhWasmUtilInstaller(target){
     if(!tgtPtr || !srcPtr) toss("cstrncpy() does not accept NULL strings.");
     if(n<0) n = target.cstrlen(strPtr)+1;
     else if(!(n>0)) return 0;
-    const heap = target.heap8u();
+    const heap = __HEAP8U();
     let i = 0, ch;
     const tgtNumber = Number(tgtPtr), srcNumber = Number(srcPtr)/*tag:64bit*/;
     for(; i < n && (ch = heap[srcNumber+i]); ++i){
@@ -8386,7 +8407,7 @@ function WhWasmUtilInstaller(target){
           ptr = allocator(u.length+1);
     let toFree = ptr;
     try{
-      const heap = heapWrappers().HEAP8U;
+      const heap = __HEAP8U();
       heap.set(u, Number(ptr));
       heap[__ptrAdd(ptr, u.length)] = 0;
       toFree = __NullPtr;
@@ -8448,7 +8469,7 @@ function WhWasmUtilInstaller(target){
    */
   target.scopedAllocPush = function(){
     __affirmAlloc(target, 'scopedAllocPush');
-    const a = [];
+    const a = nu({ptr:[], func:[]});
     cache.scopedAlloc.push(a);
     return a;
   };
@@ -8482,17 +8503,17 @@ function WhWasmUtilInstaller(target){
     const n = arguments.length
           ? cache.scopedAlloc.indexOf(state)
           : cache.scopedAlloc.length-1;
-    if(n<0) toss("Invalid state object for scopedAllocPop().");
-    if(0===arguments.length) state = cache.scopedAlloc[n];
-    cache.scopedAlloc.splice(n,1);
-    for(let p; (p = state.pop()); ){
-      if(target.functionEntry(p)){
-        //console.warn("scopedAllocPop() uninstalling function",p);
-        target.uninstallFunction(p);
-      }else{
-        target.dealloc(p);
-      }
+    if(n<0) toss('Invalid state object for scopedAllocPop().');
+    if(0 === arguments.length) state = cache.scopedAlloc[n];
+    cache.scopedAlloc.splice(n, 1);
+    let li = state.func;
+    while( li.length ){
+      try{target.uninstallFunction(li.pop())}
+      catch(e){/*ignored*/}
     }
+    li = state.ptr;
+    while( li.length ) target.dealloc(li.pop());
+    state.ptr = state.func = null;
   };
 
   /**
@@ -8813,6 +8834,12 @@ function WhWasmUtilInstaller(target){
      Internal-use-only base class for FuncPtrAdapter and potentially
      additional stateful argument adapter classes.
 
+     By "internal" we mean "within the sqlite project" (where this
+     code originated and where it continues to serve). That is: this
+     API exists to suit that project's internal needs, with no
+     consideration for its use elsewhere. Client-level code must not
+     rely on this interface.
+
      Its main interface (convertArg()) is strictly internal, not to be
      exposed to client code, as it may still need re-shaping. Only the
      constructors of concrete subclasses should be exposed to clients,
@@ -8842,7 +8869,7 @@ function WhWasmUtilInstaller(target){
        and that context invariably lies in the LHS arguments of v.
        Examples of how this is useful can be found in FuncPtrAdapter.
     */
-    convertArg(v,argv,argIndex){
+    convertArg(/*v,argv,argIndex*/){
       toss("AbstractArgAdapter must be subclassed.");
     }
   };
@@ -8962,9 +8989,9 @@ function WhWasmUtilInstaller(target){
     constructor(opt) {
       super(opt);
       if(xArg.FuncPtrAdapter.warnOnUse){
-        console.warn('xArg.FuncPtrAdapter is an internal-only API',
-                     'and is not intended to be invoked from',
-                     'client-level code. Invoked with:',opt);
+        warn('xArg.FuncPtrAdapter is an internal-only API',
+             'and is not intended to be invoked from',
+             'client-level code. It was invoked with:',opt);
       }
       this.name = opt.name || "unnamed";
       this.signature = opt.signature;
@@ -8982,7 +9009,7 @@ function WhWasmUtilInstaller(target){
       this.isContext = 'context'===this.bindScope;
       this.isPermanent = 'permanent'===this.bindScope;
       this.singleton = ('singleton'===this.bindScope) ? [] : undefined;
-      //console.warn("FuncPtrAdapter()",opt,this);
+      //warn("FuncPtrAdapter()",opt,this);
       this.callProxy = (opt.callProxy instanceof Function)
         ? opt.callProxy : undefined;
     }
@@ -8994,7 +9021,7 @@ function WhWasmUtilInstaller(target){
     */
 
     /* Dummy impl. Overwritten per-instance as needed. */
-    contextKey(argv,argIndex){
+    contextKey(/*argv,argIndex*/){
       return this;
     }
 
@@ -9080,7 +9107,7 @@ function WhWasmUtilInstaller(target){
                  function. We're relying very much here on xWrap()
                  having pushed an alloc scope.
               */
-              cache.scopedAlloc.pushPtr(pair[1]);
+              cache.scopedAlloc.pushFuncPtr(pair[1]);
             }
             catch(e){/*ignored*/}
           }
@@ -9095,7 +9122,7 @@ function WhWasmUtilInstaller(target){
             FuncPtrAdapter.debugOut("FuncPtrAdapter uninstalling", this,
                                     this.contextKey(argv,argIndex), '@'+pair[1], v);
           }
-          try{cache.scopedAlloc.pushPtr(pair[1]);/*see notes above*/}
+          try{cache.scopedAlloc.pushFuncPtr(pair[1]);/*see notes above*/}
           catch(e){/*ignored*/}
           pair[0] = pair[1] = (v || __NullPtr);
         }
@@ -9118,13 +9145,13 @@ function WhWasmUtilInstaller(target){
   xArg.FuncPtrAdapter.warnOnUse = false;
 
   /** If true, convertArg() will call FuncPtrAdapter.debugOut() when
-      it (un)installs a function binding to/from WASM. Note that
-      deinstallation of bindScope=transient bindings happens via
-      scopedAllocPop() so will not be output. */
+      it (un)installs a function binding to/from WASM. Deinstallation
+      of bindScope=transient bindings happens via scopedAllocPop() so
+      will not be output. */
   xArg.FuncPtrAdapter.debugFuncInstall = false;
 
   /** Function used for debug output. */
-  xArg.FuncPtrAdapter.debugOut = console.debug.bind(console);
+  xArg.FuncPtrAdapter.debugOut = debug;
 
   /**
      List of legal values for the FuncPtrAdapter bindScope config
@@ -9147,12 +9174,18 @@ function WhWasmUtilInstaller(target){
      passing in all remaining arguments, and returns the result.
      Throws if t is not mapped to an argument converter.
   */
-  cache.xWrap.convertArg = (t,...args)=>__xArgAdapterCheck(t)(...args);
+  cache.xWrap.convertArg =
+    (t, v, argv, argIndex)=> __xArgAdapterCheck(t)(v, argv, argIndex);
   /**
      Identical to convertArg() except that it does not perform
      an is-defined check on the mapping to t before invoking it.
   */
-  cache.xWrap.convertArgNoCheck = (t,...args)=>xArg.get(t)(...args);
+  cache.xWrap.convertArgNoCheck =
+    (t, v, argv, argIndex)=> xArg.get(t)(v, argv, argIndex);
+
+  /* Internal code de-duplifier. True if xWrap type id t is
+     null or 'null'. */
+  const __typeIsNull = (t)=>(null===t || 'null'===t);
 
   /**
      Fetches the xWrap() result adapter mapped to t, calls it, passing
@@ -9160,13 +9193,13 @@ function WhWasmUtilInstaller(target){
      argument converter.
   */
   cache.xWrap.convertResult =
-    (t,v)=>(null===t ? v : (t ? __xResultAdapterCheck(t)(v) : undefined));
+    (t,v)=>(__typeIsNull(t) ? v : (t ? __xResultAdapterCheck(t)(v) : undefined));
   /**
      Identical to convertResult() except that it does not perform an
      is-defined check on the mapping to t before invoking it.
   */
   cache.xWrap.convertResultNoCheck =
-    (t,v)=>(null===t ? v : (t ? xResult.get(t)(v) : undefined));
+    (t,v)=>(__typeIsNull(t) ? v : (t ? xResult.get(t)(v) : undefined));
 
   /**
      Creates a wrapper for another function which converts the arguments
@@ -9353,16 +9386,19 @@ function WhWasmUtilInstaller(target){
     const fIsFunc = (fArg instanceof Function);
     const xf = fIsFunc ? fArg : target.xGet(fArg);
     if(fIsFunc) fArg = xf.name || 'unnamed function';
-    if(argTypes.length!==xf.length) __argcMismatch(fArg, xf.length);
-    if( 0===xf.length
-        && (null===resultType || 'null'===resultType) ){
+    if(argTypes.length!==xf.length){
+      __argcMismatch(fArg, xf.length) /* throws */;
+    }
+    if( 0===xf.length && __typeIsNull(resultType) ){
       /* Func taking no args with an as-is return. We don't need a wrapper. */
       return xf;
     }
     /*Verify the arg type conversions are valid...*/;
     __xResultAdapterCheck(resultType);
     for(const t of argTypes){
-      if(t instanceof AbstractArgAdapter) xArg.set(t, (...args)=>t.convertArg(...args));
+      if(t instanceof AbstractArgAdapter){
+        xArg.set(t, (v, argv, argIndex)=> t.convertArg(v, argv, argIndex));
+      }
       else __xArgAdapterCheck(t);
     }
     const cxw = cache.xWrap;
@@ -9372,10 +9408,19 @@ function WhWasmUtilInstaller(target){
                          ? __argcMismatch(fArg, xf.length)
                          : cxw.convertResult(resultType, xf.call(null)));
     }
-    return function(...args){
-      if(args.length!==xf.length) __argcMismatch(fArg, xf.length);
+    const resConverter =
+          /* Result conversion: null/'null'==> do nothing,
+             undefined==>void, else do the installed conversion */
+          __typeIsNull(resultType)
+          ? null
+          : (resultType
+             ? __xResultAdapterCheck(resultType)
+             : undefined);
+
+    return function(...args) {
+      if( args.length !== xf.length ) __argcMismatch(fArg, xf.length);
       const scope = target.scopedAllocPush();
-      try{
+      try {
         /*
           Maintenance reminder re. arguments passed to convertArg():
           The public interface of argument adapters is that they take
@@ -9399,15 +9444,19 @@ function WhWasmUtilInstaller(target){
         */
         let i = 0;
         if( callee.debug ){
-          console.debug("xWrap() preparing: resultType ",resultType, 'xf',xf,"argTypes",argTypes,"args",args);
+          debug('xWrap() preparing: resultType ', resultType,
+                'xf', xf,
+                'argTypes', argTypes, 'args', args);
         }
-        for(; i < args.length; ++i) args[i] = cxw.convertArgNoCheck(
-          argTypes[i], args[i], args, i
-        );
+        for(; i < args.length; ++i){
+          args[i] = cxw.convertArgNoCheck(argTypes[i], args[i], args, i);
+        }
         if( callee.debug ){
-          console.debug("xWrap() calling: resultType ",resultType, 'xf',xf,"argTypes",argTypes,"args",args);
+          debug('xWrap() calling: resultType ', resultType,
+                'xf', xf,'argTypes', argTypes, 'args', args);
         }
-        return cxw.convertResultNoCheck(resultType, xf.apply(null,args));
+        const rawRes = xf.apply(null, args);
+        return resConverter ? resConverter(rawRes) : rawRes;
       }finally{
         target.scopedAllocPop(scope);
       }
@@ -9573,109 +9622,6 @@ function WhWasmUtilInstaller(target){
 };
 
 /**
-   yawl (Yet Another Wasm Loader) provides very basic wasm loader.
-   It requires a config object:
-
-   - `uri`: required URI of the WASM file to load.
-
-   - `onload(loadResult)`: optional callback. Its argument is an
-     object described in more detail below.
-
-   - `imports`: optional imports object for
-     WebAssembly.instantiate[Streaming]().  The default is an empty
-     set of imports. If the module requires any imports, this object
-     must include them.
-
-   - `wasmUtilTarget`: optional object suitable for passing to
-     WhWasmUtilInstaller(). If set, it gets passed to that function
-     before the returned promise resolves. This function sets several
-     properties on it before passing it on to that function (which
-     sets many more):
-
-     - `module`, `instance`: the properties from the
-       instantiate[Streaming]() result.
-
-     - If `instance.exports.memory` is _not_ set then it requires that
-       `config.imports.env.memory` be set (else it throws), and
-       assigns that to `wasmUtilTarget.memory`.
-
-     - If `wasmUtilTarget.alloc` is not set and
-       `instance.exports.malloc` is, it installs
-       `wasmUtilTarget.alloc()` and `wasmUtilTarget.dealloc()`
-       wrappers for the exports' `malloc` and `free` functions
-       if exports.malloc exists.
-
-   It returns a function which, when called, initiates loading of the
-   module and returns a Promise. When that Promise resolves, it calls
-   the `config.onload` callback (if set) and passes it `(loadResult)`,
-   where `loadResult` is derived from the result of
-   WebAssembly.instantiate[Streaming](), an object in the form:
-
-   ```
-   {
-     module: a WebAssembly.Module,
-     instance: a WebAssembly.Instance,
-     config: the config arg to this function
-   }
-   ```
-
-   (The initial `then()` attached to the promise gets only that
-   object, and not the `config` object, thus the potential need for a
-   `config.onload` handler.)
-
-   Error handling is up to the caller, who may attach a `catch()` call
-   to the promise.
-*/
-globalThis.WhWasmUtilInstaller
-.yawl = function yawl(config){
-  'use strict';
-  const wfetch = ()=>fetch(config.uri, {credentials: 'same-origin'});
-  const wui = this;
-  const finalThen = function(arg){
-    //log("finalThen()",arg);
-    if(config.wasmUtilTarget){
-      const toss = (...args)=>{throw new Error(args.join(' '))};
-      const tgt = config.wasmUtilTarget;
-      tgt.module = arg.module;
-      tgt.instance = arg.instance;
-      //tgt.exports = tgt.instance.exports;
-      if(!tgt.instance.exports.memory){
-        /**
-           WhWasmUtilInstaller requires either tgt.exports.memory
-           (exported from WASM) or tgt.memory (JS-provided memory
-           imported into WASM).
-        */
-        tgt.memory = config?.imports?.env?.memory
-          || toss("Missing 'memory' object!");
-      }
-      if(!tgt.alloc && arg.instance.exports.malloc){
-        const exports = arg.instance.exports;
-        tgt.alloc = function(n){
-          return exports.malloc(n) || toss("Allocation of",n,"bytes failed.");
-        };
-        tgt.dealloc = function(m){m && exports.free(m)};
-      }
-      wui(tgt);
-    }
-    arg.config = config;
-    if(config.onload) config.onload(arg);
-    return arg /* for any then() handler attached to
-                  yetAnotherWasmLoader()'s return value */;
-  };
-  const loadWasm = WebAssembly.instantiateStreaming
-        ? ()=>WebAssembly
-        .instantiateStreaming(wfetch(), config.imports||{})
-        .then(finalThen)
-        : ()=> wfetch()// Safari < v15
-        .then(response => response.arrayBuffer())
-        .then(bytes => WebAssembly.instantiate(bytes, config.imports||{}))
-        .then(finalThen)
-  ;
-  return loadWasm;
-}.bind(
-globalThis.WhWasmUtilInstaller
-)/*yawl()*/;
-/**
   2022-06-30
 
   The author disclaims copyright to this source code.  In place of a
@@ -9696,59 +9642,59 @@ globalThis.WhWasmUtilInstaller
 
   This build was generated using:
 
-  ./c-pp -o js/jaccwabyt.js -@policy=error jaccwabyt/jaccwabyt.c-pp.js
+  ./c-pp -o ./bld/sqlite3-api.bundler.js -@policy=error -Dtarget:es6-module -Dtarget:es6-bundler-friendly ./bld/sqlite3-license-version.js api/sqlite3-api-prologue.c-pp.js ./bld/sqlite3-api-build-version.js common/whwasmutil.c-pp.js jaccwabyt/jaccwabyt.c-pp.js api/sqlite3-api-glue.c-pp.js api/sqlite3-api-oo1.c-pp.js api/sqlite3-api-worker1.c-pp.js api/sqlite3-vfs-helper.c-pp.js api/sqlite3-vtab-helper.c-pp.js api/sqlite3-vfs-kvvfs.c-pp.js api/opfs-common-shared.c-pp.js api/sqlite3-vfs-opfs.c-pp.js api/sqlite3-vfs-opfs-sahpool.c-pp.js api/sqlite3-vfs-opfs-wl.c-pp.js
 
-  by libcmpp 2.x 2fc4afc31f6505c27b9c34988973a2bd9b157d559247cdd26868ae75632c3a5e @ 2025-11-16 23:03:27.352 UTC
+  by libcmpp 2.0.x 8d8c04a3fafae2f13182be91e517a5a7d0a2d93da3232d7b0fbaeaff2f2e5b09 @ 2026-11-14 20:55:04.664 UTC
 */
-'use strict';
-globalThis.Jaccwabyt =
-function StructBinderFactory(config){
-  'use strict';
-/* ^^^^ it is recommended that clients move that object into wherever
-   they'd like to have it and delete the globalThis-held copy.  This
-   API does not require the global reference - it is simply installed
-   as a convenience for connecting these bits to other co-developed
-   code before it gets removed from the global namespace.
-*/
+const Jaccwabyt = function StructBinderFactory(config){
 
-  /** Throws a new Error, the message of which is the concatenation
-      all args with a space between each. */
-  const toss = (...args)=>{throw new Error(args.join(' '))};
-
+  const LOGPREFIX = 'jaccwabyt/jaccwabyt.c-pp.js:';
+  /** Throws a new Error, the message of which is the concatenation of
+      a file-local prefix and all args with a space between each. */
+  const toss = (...args)=>{
+    throw new Error(LOGPREFIX+" "+args.join(' '))
+  };
+  const nu = (...args)=>Object.assign(Object.create(null),...args);
+  config = nu(config);
+  for(const k of ['alloc','dealloc']){
+    if( !(config[k] instanceof Function) ){
+      toss("Config option '"+k+"' must be a function.");
+    }
+  }
+  const error = config.logger?.error
+        || ((...args)=>console.error(LOGPREFIX,...args));
   {
     let h = config.heap;
     if( h instanceof WebAssembly.Memory ){
-      h = function(){return new Uint8Array(this.buffer)}.bind(h);
-    }else if( !(h instanceof Function) ){
-      //console.warn("The bothersome StructBinderFactory config:",config);
+      let u;
+      config.heap = function(){
+        /* Update view when the heap grows. */
+        if( u?.length===this.byteLength ) return u;
+        return u = new Uint8Array(this.buffer);
+      }.bind(config.heap);
+    }else if( 1!==h?.()?.BYTES_PER_ELEMENT ){
+      error("The bothersome StructBinderFactory config:",config,
+            "heap =",h?.());
       toss("config.heap must be WebAssembly.Memory instance or",
-           "a function which returns one.");
+           "a function which returns a Uint8Array/Int8Array view of one.");
     }
-    config.heap = h;
   }
-  ['alloc','dealloc'].forEach(function(k){
-    (config[k] instanceof Function) ||
-      toss("Config option '"+k+"' must be a function.");
-  });
   const SBF = StructBinderFactory;
   const heap = config.heap,
         alloc = config.alloc,
         dealloc = config.dealloc,
-        realloc = (config.realloc || function(){
-          toss("This StructBinderFactory was configured without realloc()");
-          /* We can't know the original memory's size from here unless
-             we internally proxy alloc()/dealloc() to track all
-             pointers (not going to happen), so we can't fall back to
-             doing alloc()/copy/dealloc(). */
-        }),
-        log = config.log || console.debug.bind(console),
+        log = config.log/*deprecated*/
+          || config.logger?.debug
+          || ((...args)=>console.debug(LOGPREFIX,...args)),
+        warn = config.logger?.warn
+          || ((...args)=>console.warn(LOGPREFIX,...args)),
         memberPrefix = (config.memberPrefix || ""),
         memberSuffix = (config.memberSuffix || ""),
         BigInt = globalThis['BigInt'],
         BigInt64Array = globalThis['BigInt64Array'],
         bigIntEnabled = config.bigIntEnabled ?? !!BigInt64Array;
 
-  //console.warn("config",config);
+  //warn("config",config);
   let ptr;
   const ptrSize = config.pointerSize
         || config.ptrSize/*deprecated*/
@@ -9760,7 +9706,7 @@ function StructBinderFactory(config){
     dealloc(ptr);
     ptr = undefined;
   }
-  //console.warn("ptrIR =",ptrIR,"ptrSize =",ptrSize);
+  //warn("ptrIR =",ptrIR,"ptrSize =",ptrSize);
 
   if(ptrSize!==4 && ptrSize!==8) toss("Invalid pointer size:",ptrSize);
   if(ptrIR!=='i32' && ptrIR!=='i64') toss("Invalid pointer representation:",ptrIR);
@@ -9772,27 +9718,21 @@ function StructBinderFactory(config){
         : (v)=>toss("BigInt support is disabled in this build.");
   const __asPtrType = ('i32'==ptrIR) ? Number : __BigInt;
   const __NullPtr = __asPtrType(0);
-
-  /**
-     Expects any number of numeric arguments, each one of either type
-     Number or BigInt. It sums them up (from an implicit starting
-     point of 0 or 0n) and returns them as a number of the same type
-     which target.asPtrType() uses.
-
-     This is a workaround for not being able to mix Number/BigInt in
-     addition/subtraction expressions (which we frequently need for
-     calculating pointer offsets).
-  */
-  const __ptrAdd = function(...args){
-    let rc = __NullPtr;
-    for( let i = 0; i < args.length; ++i ){
-      rc += __asPtrType(args[i]);
-    }
-    return rc;
-  };
-
-  const __ptrAddSelf = function(...args){
-    return __ptrAdd(this.pointer,...args);
+  const __ptrAdd = (4 === ptrSize)
+        ? function(a, b){
+          if(2 === arguments.length) return (Number(a || 0) + Number(b || 0)) | 0;
+          let rc = 0;
+          for(let i = 0; i < arguments.length; ++i) rc += Number(arguments[i] || 0);
+          return rc | 0;
+        }
+        : function(a, b){
+          if(2 === arguments.length) return BigInt(a || 0) + BigInt(b || 0);
+          let rc = 0n;
+          for(let i = 0; i < arguments.length; ++i) rc += BigInt(arguments[i] || 0);
+          return rc;
+        };
+  const __ptrAddSelf = function(){
+    return __ptrAdd(this.pointer,...arguments);
   };
 
   if(!SBF.debugFlags){
@@ -9837,7 +9777,7 @@ function StructBinderFactory(config){
      StructType: a struct-wrapping class generated by this
      framework.
 
-     DEF: struct description object.
+     DEF: struct descriptor object.
 
      SIG: struct member signature string.
   */
@@ -9886,19 +9826,16 @@ function StructBinderFactory(config){
       to the given SIG. */
   const sigDVGetter = function(s){
     switch(sigLetter(s)) {
-        case 'p': case 'P': case 's': {
-          switch(ptrSize){
-              case 4: return 'getInt32';
-              case 8: return affirmBigIntArray() && 'getBigInt64';
-          }
-          break;
-        }
-        case 'i': return 'getInt32';
-        case 'c': return 'getInt8';
-        case 'C': return 'getUint8';
-        case 'j': return affirmBigIntArray() && 'getBigInt64';
-        case 'f': return 'getFloat32';
-        case 'd': return 'getFloat64';
+      case 'p': case 'P': case 's':
+        return 4===ptrSize
+          ? 'getInt32'
+          : (affirmBigIntArray() && 'getBigInt64');
+      case 'i': return 'getInt32';
+      case 'c': return 'getInt8';
+      case 'C': return 'getUint8';
+      case 'j': return affirmBigIntArray() && 'getBigInt64';
+      case 'f': return 'getFloat32';
+      case 'd': return 'getFloat64';
     }
     toss("Unhandled DataView getter for signature:",s);
   };
@@ -9907,19 +9844,16 @@ function StructBinderFactory(config){
       to the given SIG. */
   const sigDVSetter = function(s){
     switch(sigLetter(s)){
-        case 'p': case 'P': case 's': {
-          switch(ptrSize){
-              case 4: return 'setInt32';
-              case 8: return affirmBigIntArray() && 'setBigInt64';
-          }
-          break;
-        }
-        case 'i': return 'setInt32';
-        case 'c': return 'setInt8';
-        case 'C': return 'setUint8';
-        case 'j': return affirmBigIntArray() && 'setBigInt64';
-        case 'f': return 'setFloat32';
-        case 'd': return 'setFloat64';
+      case 'p': case 'P': case 's':
+        return 4===ptrSize
+          ? 'setInt32'
+          : (affirmBigIntArray() && 'setBigInt64');
+      case 'i': return 'setInt32';
+      case 'c': return 'setInt8';
+      case 'C': return 'setUint8';
+      case 'j': return affirmBigIntArray() && 'setBigInt64';
+      case 'f': return 'setFloat32';
+      case 'd': return 'setFloat64';
     }
     toss("Unhandled DataView setter for signature:",s);
   };
@@ -9977,13 +9911,18 @@ function StructBinderFactory(config){
   };
   getInstanceHandle.map = new WeakMap;
   getInstanceHandle.create = (forObj)=>{
-    return Object.assign(Object.create(null),{
+    return nu({
       o: forObj,
       p: undefined/*native ptr*/,
       ownsPointer: false,
       zod: false/*zeroOnDispose*/,
       xb: 0/*extraBytes*/
     });
+  };
+
+  const __objOwnsOwnMemory = (v)=>{
+    const ii = getInstanceHandle(v, false);
+    return !!(ii?.p && ii?.ownsPointer);
   };
 
   /**
@@ -10010,10 +9949,10 @@ function StructBinderFactory(config){
       and unmaps obj from its native resources. */
   const __freeStruct = function(ctor, obj, m){
     const ii = getInstanceHandle(obj, false);
-    if( !ii ) return;
-    rmInstanceHandle(obj);
+    if( !ii || ii.isDisposing ) return;
+    ii.isDisposing = true;
     if( !m && !(m = ii.p) ){
-      console.warn("Cannot(?) happen: __freeStruct() found no instanceInfo");
+      error("Cannot(?) happen: __freeStruct() found no instanceInfo");
       return;
     }
     if(Array.isArray(obj.ondispose)){
@@ -10026,21 +9965,22 @@ function StructBinderFactory(config){
           // else ignore. Strings are permitted to annotate entries
           // to assist in debugging.
         }catch(e){
-          console.warn("ondispose() for",ctor.structName,'@',
-                       m,'threw. NOT propagating it.',e);
+          warn("ondispose() for",ctor.structName,'@',
+               m,'threw. NOT propagating it.',e);
         }
       }
     }else if(obj.ondispose instanceof Function){
       try{obj.ondispose()}
       catch(e){
         /*do not rethrow: destructors must not throw*/
-        console.warn("ondispose() for",ctor.structName,'@',
-                     m,'threw. NOT propagating it.',e);
+        warn("ondispose() for",ctor.structName,'@',
+             m,'threw. NOT propagating it.',e);
       }
     }
+    rmInstanceHandle(obj);
     delete obj.ondispose;
     if(ctor.debugFlags.__flags.dealloc){
-      log("debug.dealloc:",(ii.ownsPointer?"":"EXTERNAL"),
+      log("debug.dealloc:"+(ii.ownsPointer?"":" EXTERNAL"),
           ctor.structName,"instance:",
           ctor.structInfo.sizeof,"bytes @"+m);
     }
@@ -10056,7 +9996,7 @@ function StructBinderFactory(config){
   /** Returns a skeleton for a read-only, non-iterable property
    * descriptor. */
   const rop0 = ()=>{return {configurable: false, writable: false,
-                            iterable: false}};
+                            iterable: true}};
 
   /** Returns a skeleton for a read-only property accessor wrapping
       value v. */
@@ -10076,10 +10016,10 @@ function StructBinderFactory(config){
         xm = opt?.wrap;
       }else{
         checkPtr(xm);
-        opt = {wrap: xm};
+        opt = nu({wrap: xm});
       }
     }else{
-      opt = {}
+      opt = Object.create(null);
     }
 
     const fill = !xm /* true if we need to zero the memory */;
@@ -10134,30 +10074,43 @@ function StructBinderFactory(config){
     return f.rxSig1.test(sig) || f.rxSig2.test(sig);
   };
 
-  /** Returns a pair of adaptor maps (objects) in a length-3
-      array specific to the given object. */
-  const __adaptorsFor = function(who){
+
+  /**
+     Returns a pair of adaptor maps (objects) in a length-3 array
+     specific to the given object.
+  */
+  const __adaptorsFor = function(who, createIfNeeded=true){
     let x = this.get(who);
-    if( !x ){
-      x = [ Object.create(null), Object.create(null), Object.create(null) ];
+    if( !x && createIfNeeded ){
+      x = [ Object.create(null)/*0=getter*/,
+            Object.create(null)/*1=setter*/,
+            Object.create(null)/*2=struct*/ ];
       this.set(who, x);
     }
     return x;
   }.bind(new WeakMap);
 
-  /** Code de-duplifier for __adaptGet(), __adaptSet(), and
-      __adaptStruct(). */
+  /** Code de-duplifier for __adaptGetter(), __adaptSetter(), and
+      __adaptStruct():
+
+      If passed 3 args: returns adaptors[key].
+
+      If proxy is truthy, assigns that to adaptors[key] and returns it.
+
+      Else removes adaptors[key]. i.e. pass a falsy proxy to unset the
+      proxy.
+  */
   const __adaptor = function(who, which, key, proxy){
     const a = __adaptorsFor(who)[which];
-    if(3===arguments.length) return a[key];
-    if( proxy ) return a[key] = proxy;
-    return delete a[key];
+    if(3===arguments.length) return a[key] /* getter */;
+    if( proxy ) return a[key] = proxy      /* setter */;
+    return delete a[key]                   /* remover */;
   };
 
   const noopAdapter = (x)=>x;
 
-  // StructBinder::adaptGet()
-  const __adaptGet = function(key, ...args){
+  // StructBinder::adaptGetter()
+  const __adaptGetter = function(key, ...args){
     return __adaptor(this, 0, key, ...args);
   };
 
@@ -10166,8 +10119,8 @@ function StructBinderFactory(config){
       toss(ctx,"(",key,") collides with a data type signature.");
   };
 
-  // StructBinder::adaptSet()
-  const __adaptSet = function(key, ...args){
+  // StructBinder::adaptSetter()
+  const __adaptSetter = function(key, ...args){
     __affirmNotASig('Setter adaptor',key);
     return __adaptor(this, 1, key, ...args);
   };
@@ -10181,7 +10134,7 @@ function StructBinderFactory(config){
   /**
      An internal counterpart of __adaptStruct().  If key is-a string,
      uses __adaptor(who) to fetch the struct-adaptor entry for key,
-     else key is assumed to be a struct description object. If it
+     else key is assumed to be a struct descriptor object. If it
      resolves to an object, that's returned, else an exception is
      thrown.
   */
@@ -10189,6 +10142,7 @@ function StructBinderFactory(config){
     const si = ('string'===typeof key)
           ? __adaptor(who, 2, key) : key;
     if( 'object'!==typeof si ){
+      warn('adaptStruct2(',who,key,')', si);
       toss("Invalid struct mapping object. Arg =",key,JSON.stringify(si));
     }
     return si;
@@ -10196,7 +10150,7 @@ function StructBinderFactory(config){
 
   const __memberKey = (k)=>memberPrefix + k + memberSuffix;
   const __memberKeyProp = rop(__memberKey);
-  //const __adaptGetProp = rop(__adaptGet);
+  //const __adaptGetterProp = rop(__adaptGetter);
 
   /**
      Looks up a struct member in structInfo.members. Throws if found
@@ -10225,11 +10179,8 @@ function StructBinderFactory(config){
      throwing if not found. Returns its signature, either in this
      framework's native format or in Emscripten format.
   */
-  const __memberSignature = function f(obj,memberName,emscriptenFormat=false){
-    if(!f._) f._ = (x)=>x.replace(/[^vipPsjrdcC]/g,"").replace(/[pPscC]/g,'i');
-    const m = __lookupMember(obj.structInfo, memberName, true);
-    return emscriptenFormat ? f._(m.signature) : m.signature;
-  };
+  const __memberSignature = (obj,memberName,tossIfNotFNotFound=true)=>
+    __lookupMember(obj.structInfo, memberName, tossIfNotFNotFound)?.signature;
 
   /** Impl of X.memberKeys() for StructType and struct ctors. */
   const __structMemberKeys = rop(function(){
@@ -10240,23 +10191,23 @@ function StructBinderFactory(config){
     return a;
   });
 
-  const __utf8Decoder = new TextDecoder('utf-8');
+  const __utf8Decoder = new TextDecoder();
   const __utf8Encoder = new TextEncoder();
   /** Internal helper to use in operations which need to distinguish
       between SharedArrayBuffer heap memory and non-shared heap. */
   const __SAB = ('undefined'===typeof SharedArrayBuffer)
         ? function(){} : SharedArrayBuffer;
-  const __utf8Decode = function(arrayBuffer, begin, end){
+  const __maybeSlice = (typedArray, begin, end)=>{
     if( 8===ptrSize ){
       begin = Number(begin);
       end = Number(end);
     }
-    return __utf8Decoder.decode(
-      (arrayBuffer.buffer instanceof __SAB)
-        ? arrayBuffer.slice(begin, end)
-        : arrayBuffer.subarray(begin, end)
-    );
+    return (typedArray.buffer instanceof __SAB)
+      ? typedArray.slice(begin, end)
+      : typedArray.subarray(begin, end);
   };
+  const __utf8Decode = (typedArray, begin, end)=>
+        __utf8Decoder.decode(__maybeSlice(typedArray, begin, end));
 
   /**
      Uses __lookupMember() to find the given obj.structInfo key.
@@ -10393,13 +10344,17 @@ function StructBinderFactory(config){
     }),
     memberKey: __memberKeyProp,
     memberKeys: __structMemberKeys,
-    memberSignature: rop(function(memberName, emscriptenFormat=false){
-      return __memberSignature(this, memberName, emscriptenFormat);
+    memberSignature: rop(function(memberName, tossIfNotFNotFound=true){
+      return __memberSignature(this, memberName, tossIfNotFNotFound);
     }),
     memoryDump: rop(function(){
+      const ih = getInstanceHandle(this,false);
       const p = this.pointer;
       return p
-        ? new Uint8Array(heap().slice(Number(p), Number(p) + this.structInfo.sizeof))
+        ? new Uint8Array(
+          __maybeSlice(heap(), p,
+                       Number(p) + this.structInfo.sizeof + ih.xb)
+        )
         : null;
     }),
     extraBytes: {
@@ -10430,6 +10385,9 @@ function StructBinderFactory(config){
     addOnDispose: function(...v){
       __addOnDispose(this,...v);
       return this;
+    },
+    ownsOwnMemory: function(){
+      return __objOwnsOwnMemory(this);
     }
   });
 
@@ -10439,32 +10397,35 @@ function StructBinderFactory(config){
   Object.defineProperties(StructType, {
     allocCString: rop(__allocCString),
     isA: rop((v)=>v instanceof StructType),
-    hasExternalPointer: rop((v)=>{
-      const ii = getInstanceHandle(v, false);
-      return !!(ii?.p && !ii?.ownsPointer);
-    }),
     memberKey: __memberKeyProp
     //ptrAdd = rop(__ptrAdd) no b/c one might think that it adds based on this.pointer.
   });
 
   /**
-     If struct description object si has a getter proxy, return it (a
+     If struct descriptor object si has a getter proxy, return it (a
      function), else return undefined.
   */
   const memberGetterProxy = function(si){
-    return si.get || (si.adaptGet
-                      ? StructBinder.adaptGet(si.adaptGet)
-                      : undefined);
+    const g = si.getter;
+    return g
+      ? ((g instanceof Function)
+         ? g
+         : StructBinder.adaptGetter(g))
+      : undefined;
+
   };
 
   /**
-     If struct description object si has a setter proxy, return it (a
+     If struct descriptor object si has a setter proxy, return it (a
      function), else return undefined.
   */
   const memberSetterProxy = function(si){
-    return si.set || (si.adaptSet
-                      ? StructBinder.adaptSet(si.adaptSet)
-                      : undefined);
+    const s = si.setter;
+    return s
+      ? ((s instanceof Function)
+         ? s
+         : StructBinder.adaptSetter(s))
+      : undefined;
   };
 
   /**
@@ -10504,17 +10465,17 @@ function StructBinderFactory(config){
            ctor.structName,".",key,").");
     }
     if( memberSetterProxy(si) ){
-      toss("'set' and 'adaptSet' are not permitted for nested struct members.");
+      toss("'set' and 'adaptSetter' are not permitted for nested struct members.");
     }
-    //console.warn("si =",ctor.structName, name, JSON.stringify(si,'  '));
+    //warn("si =",ctor.structName, name, JSON.stringify(si,'  '));
     si.structName ??= ctor.structName+'::'+name;
     si.key = key;
     si.name = name;
     si.constructor = this.call(this, si.structName, si);
-    //console.warn("si.constructor =",si.constructor);
-    //console.warn("si =",si,"ctor=",ctor);
+    //warn("si.constructor =",si.constructor);
+    //warn("si =",si,"ctor=",ctor);
     const getterProxy = memberGetterProxy(si);
-    const prop = Object.assign(Object.create(null),{
+    const prop = nu({
       configurable: false,
       enumerable: false,
       set: __propThrowOnSet(ctor/*not si.constructor*/.structName, key),
@@ -10525,13 +10486,20 @@ function StructBinderFactory(config){
         let s = __innerStructs.get(k);
         if(dbg.getter){ log("debug.getter: k =",k); }
         if( !s ){
+          /* Create a proxy to access this member and set
+             it up to be disposed when this object is.*/
           s = new si.constructor(__ptrAdd(p, si.offset));
           __innerStructs.set(k, s);
           this.addOnDispose(()=>s.dispose());
-          s.addOnDispose(()=>__innerStructs.delete(k));
-          //console.warn("Created",k,"proxy");
+          s.addOnDispose(
+            ()=>__innerStructs.delete(k)
+            /* Reminder: we need this attached to s, instead of
+               doing it via this.addOnDispose(), in case
+               s.dispose() is called. */
+          );
+          //warn("Created",k,"proxy");
         }
-        if(getterProxy) s = getterProxy.apply(this,[s,key]);
+        if(getterProxy) s = getterProxy.call(this, name, s);
         if(dbg.getter) log("debug.getter: result =",s);
         return s;
       }
@@ -10557,16 +10525,16 @@ function StructBinderFactory(config){
     if(!f.cache){
       /* Cache all available getters/setters/set-wrappers for
          direct reuse in each accessor function. */
-      f.cache = {getters: {}, setters: {}, sw:{}};
-      const a = ['i','c','C','p','P','s','f','d','v()'];
+      f.cache = nu({getters: nu(), setters: nu(), sw:nu()});
+      const a = ['i','c','C','p','P','s','f','d'];
       if(bigIntEnabled) a.push('j');
-      a.forEach(function(v){
+      for(const v of a){
         f.cache.getters[v] = sigDVGetter(v) /* DataView[MethodName] values for GETTERS */;
         f.cache.setters[v] = sigDVSetter(v) /* DataView[MethodName] values for SETTERS */;
         f.cache.sw[v] = sigDVSetWrapper(v)  /* BigInt or Number ctor to wrap around values
                                            for conversion */;
-      });
-      f.sigCheck = function(obj, name, key,sig){
+      }
+      f.sigCheck = (obj, name, key,sig)=>{
         if(Object.prototype.hasOwnProperty.call(obj, key)){
           toss(obj.structName,'already has a property named',key+'.');
         }
@@ -10606,7 +10574,10 @@ function StructBinderFactory(config){
         new DataView(heap().buffer, Number(this.pointer) + si.offset, si.sizeof)
       )[f.cache.getters[sigGlyph]](0, isLittleEndian);
 
-      if(getterProxy) rc = getterProxy.apply(this,[key,rc]);
+      if(getterProxy){
+        //warn("getterProxy",rc,name,key, xPropName);
+        rc = getterProxy.call(this,name/*!key*/,rc);
+      }
       if(dbg.getter) log("debug.getter:",xPropName,"result =",rc);
       return rc;
     };
@@ -10627,7 +10598,7 @@ function StructBinderFactory(config){
           toss("Cannot set native property on a disposed",
                this.structName,"instance.");
         }
-        if( setterProxy ) v = setterProxy.apply(this,[key,v]);
+        if( setterProxy ) v = setterProxy.call(this,name/*!key*/,v);
         if( null===v || undefined===v ) v = __NullPtr;
         else if( isPtrSig(si.signature) && !__isPtr(v) ){
           if(isAutoPtrSig(si.signature) && (v instanceof StructType)){
@@ -10654,18 +10625,12 @@ function StructBinderFactory(config){
      This level of indirection is to avoid that clients can pass a
      third argument to this, as that's only for internal use.
 
-     internalOpt options:
-
-     - None right now. This is for potential use in recursion.
-
      Usages:
 
-     StructBinder(string, obj [,optObj]);
+     StructBinder(string, obj);
      StructBinder(obj);
   */
-  const StructBinderImpl = function StructBinderImpl(
-    structName, si, opt = Object.create(null)
-  ){
+  const StructBinderImpl = function StructBinderImpl(structName, si){
     /**
        StructCtor is the eventual return value of this function. We
        need to populate this early on so that we can do some trickery
@@ -10693,41 +10658,32 @@ function StructBinderFactory(config){
          zeroOnDispose: [bool=StructCtor.structInfo.zeroOnDispose]
 
          autoCalcSizeOffset: [bool=false] Automatically calculate
-         sizeof an offset. This is fine for pure-JS structs (which
+         sizeof and offset. This is fine for pure-JS structs (which
          probably aren't useful beyond testing of Jaccwabyt) but it's
          dangerous to use with actual WASM objects because we cannot
          be guaranteed to have the same memory layout as an ostensibly
          matching C struct. This applies recursively to all children
-         of the struct description.
-
-         // TODO? Per-instance overrides of the struct-level flags?
-
-         get: (k,v)=>v,
-         set: (k,v)=>v,
-         adaptGet: string,
-         adaptSet: string
-
-         // That wouldn't fit really well right now, apparently.
+         of the struct descriptor.
        });
-
     */
     const StructCtor = function StructCtor(arg){
-      //console.warn("opt",opt,arguments[0]);
+      //warn("opt",opt,arguments[0]);
       if(!(this instanceof StructCtor)){
         toss("The",structName,"constructor may only be called via 'new'.");
       }
       __allocStruct(StructCtor, this, ...arguments);
     };
-    const self = this;
+    const thisBinder = this;
     /**
-      "Convert" struct description x to a struct description, if
+      "Convert" struct descriptor x to a struct descriptor, if
       needed. This expands adaptStruct() mappings and transforms
       {memberName:signatureString} signature syntax to object form.
     */
     const ads = (x)=>{
-      //console.warn("looksLikeASig(",x,") =",looksLikeASig(x));
+      //warn("looksLikeASig(",x,") =",looksLikeASig(x));
       return (('string'===typeof x) && looksLikeASig(x))
-        ? {signature: x} : __adaptStruct2(self,x);
+      /* 2026-11-05: why was ^^^ this ^^^ done? */
+        ? nu({signature: x}) : __adaptStruct2(thisBinder,x);
     };
     if(1===arguments.length){
       si = ads(structName);
@@ -10739,20 +10695,37 @@ function StructBinderFactory(config){
       si = ads(si);
     }
     structName ??= si.structName;
-    //console.warn("arguments =",JSON.stringify(arguments));
-    structName ??= opt.structName;
-    if( !structName ) toss("One of 'name' or 'structName' are required.");
-    if( si.adapt ){
-      /* Install adaptGet(), adaptSet(), and adaptStruct() proxies. */
-      Object.keys(si.adapt.struct||{}).forEach((k)=>{
-        __adaptStruct.call(StructBinderImpl, k, si.adapt.struct[k]);
-      });
-      Object.keys(si.adapt.set||{}).forEach((k)=>{
-        __adaptSet.call(StructBinderImpl, k, si.adapt.set[k]);
-      });
-      Object.keys(si.adapt.get||{}).forEach((k)=>{
-        __adaptGet.call(StructBinderImpl, k, si.adapt.get[k]);
-      });
+    //warn("arguments =",JSON.stringify(arguments));
+    if( !structName ){
+      toss("Missing struct name. Pass it as the first argument",
+           "or in structDescriptor.structName.");
+    }
+    if( si.adaptor ){
+      /* Install adaptGetter(), adaptSetter(), and adaptStruct() proxies. */
+      for(const a of [['struct', __adaptStruct],
+                      ['setter', __adaptSetter],
+                      ['getter', __adaptGetter]]){
+        const ao = si.adaptor[a[0]];
+        if( !ao ) continue;
+        for(const e of Object.entries(ao)){
+          //warn("si.adaptor bits", a, e);
+          const [key, proxy] = e;
+          if( 'struct'===a[0] ){
+            if( !proxy || ('object'!==typeof proxy ) ){
+              error("Offending struct adaptor", si, ao);
+              toss("Expecting an Object for struct adaptor",key);
+            }
+          }else if( !(proxy instanceof Function) ){
+            toss("Expecting a function for",a[0],"adaptor",key);
+          }
+          if( a[1].call(thisBinder, e[0]) ){
+            warn(structName,"is overriding adaptor", e[0]);
+            /* Potential TODO is map any overrides to StructCtor and
+               look for those first when fetching. */
+          }
+          a[1].call(thisBinder, e[0], e[1]);
+        }
+      }
     }
     if(!si.members && !si.sizeof){
       si.sizeof = sigSize(si.signature);
@@ -10760,6 +10733,7 @@ function StructBinderFactory(config){
 
     const debugFlags = rop(SBF.__makeDebugFlags(StructBinder.debugFlags));
     Object.defineProperties(StructCtor,{
+      /* Ctor static properties. */
       debugFlags: debugFlags,
       isA: rop((v)=>v instanceof StructCtor),
       memberKey: __memberKeyProp,
@@ -10771,6 +10745,7 @@ function StructBinderFactory(config){
     });
     StructCtor.prototype = new StructType(structName, si, rop);
     Object.defineProperties(StructCtor.prototype,{
+      /* Ctor inherited properties. */
       debugFlags: debugFlags,
       constructor: rop(StructCtor)
       /*if we assign StructCtor.prototype and don't do
@@ -10780,23 +10755,22 @@ function StructBinderFactory(config){
     let lastMember = false;
     let offset = 0;
     const autoCalc = !!si.autoCalcSizeOffset;
-    //console.warn(structName,"si =",si);
+    //warn(structName,"si =",si);
     if( !autoCalc ){
       if( !si.sizeof ){
         toss(structName,"description is missing its sizeof property.");
       }
       /*if( undefined===si.offset ){
         toss(structName,"description is missing its offset property.");
-      }*/
-      si.offset ??= 0;
-    }else{
-      si.offset ??= 0;
+        }*/
     }
-    Object.keys(si.members || {}).forEach((k)=>{
+    si.offset ??= 0;
+    for( const e of Object.entries(si.members||{}) ){
       // Sanity checks of sizeof/offset info...
-      let m = ads(si.members[k]);
+      const [k, v] = e;
+      const m = ads(v);
       if(!m.members && !m.sizeof){
-        /* ^^^^ fixme: we need to recursively collect all sizeofs
+        /* fixme: we need ^^^^^^ to recursively collect all sizeofs
            before updating that. */
         m.sizeof = sigSize(m.signature);
         if(!m.sizeof){
@@ -10812,18 +10786,23 @@ function StructBinderFactory(config){
         /* A missing offset on the initial child is okay (it's always
            zero), but we don't know for sure that the members are
            their natural order, so we don't know, at this point, which
-           one is "first". */
+           one is "first".
+
+           2026-11-05: this is probably gonna break when we start
+           supporting proxied instances of structs for sharing across
+           disparate outer structs because we modify these objects.
+        */
       }
       si.members[k] = m /* in case ads() resolved it to something else */;
       if(!lastMember || lastMember.offset < m.offset) lastMember = m;
       const oldAutoCalc = !!m.autoCalc;
       if( autoCalc ) m.autoCalcSizeOffset = true;
-      makeMemberWrapper.call(self, StructCtor, k, m);
+      makeMemberWrapper.call(thisBinder, StructCtor, k, m);
       if( oldAutoCalc ) m.autoCalcSizeOffset = true;
       else delete m.autoCalcSizeOffset;
       offset += m.sizeof;
-      //console.warn("offset",sPropName(structName,k),offset);
-    });
+      //warn("offset",sPropName(structName,k),offset);
+    }
 
     if( !lastMember ) toss("No member property descriptions found.");
     if( !si.sizeof ) si.sizeof = offset;
@@ -10836,16 +10815,16 @@ function StructBinderFactory(config){
       // sizes and offsets of size-1 members may be odd values, but
       // others may not.
       if(0!==(si.sizeof%4)){
-        console.warn("Invalid struct member description",si);
+        warn("Invalid struct member description",si);
         toss(structName,"sizeof is not aligned. sizeof="+si.sizeof);
       }
       if(0!==(si.offset%4)){
-        console.warn("Invalid struct member description",si);
+        warn("Invalid struct member description",si);
         toss(structName,"offset is not aligned. offset="+si.offset);
       }
     }
     if( si.sizeof < offset ){
-      console.warn("Suspect struct description:",si,"offset =",offset);
+      warn("Suspect struct descriptor:",si,"offset =",offset);
       toss("Mismatch in the calculated vs. the provided sizeof/offset info.",
            "Expected sizeof",offset,"but got",si.sizeof,"for",si);
       /* It is legal for the native struct to be larger, so long as
@@ -10864,8 +10843,8 @@ function StructBinderFactory(config){
   StructBinder.StructType = StructType;
   StructBinder.config = config;
   StructBinder.allocCString = __allocCString;
-  StructBinder.adaptGet = __adaptGet;
-  StructBinder.adaptSet = __adaptSet;
+  StructBinder.adaptGetter = __adaptGetter;
+  StructBinder.adaptSetter = __adaptSetter;
   StructBinder.adaptStruct = __adaptStruct;
   StructBinder.ptrAdd = __ptrAdd;
   if(!StructBinder.debugFlags){
@@ -10892,56 +10871,12 @@ function StructBinderFactory(config){
   (e.g. sqlite3-api-oo1.js) have all of the infrastructure that they
   need.
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   'use strict';
   const toss = (...args)=>{throw new Error(args.join(' '))};
   const capi = sqlite3.capi, wasm = sqlite3.wasm, util = sqlite3.util;
-  globalThis.WhWasmUtilInstaller(wasm);
-  delete globalThis.WhWasmUtilInstaller;
+  WhWasmUtilInstaller(wasm)/*injected via preprocessor*/;
 
-  if(0){
-    /**
-       Please keep this block around as a maintenance reminder
-       that we cannot rely on this type of check.
-
-       This block fails on Safari, per a report at
-       https://sqlite.org/forum/forumpost/e5b20e1feb.
-
-       It turns out that what Safari serves from the indirect function
-       table (e.g. wasm.functionEntry(X)) is anonymous functions which
-       wrap the WASM functions, rather than returning the WASM
-       functions themselves. That means comparison of such functions
-       is useless for determining whether or not we have a specific
-       function from wasm.exports. i.e. if function X is indirection
-       function table entry N then wasm.exports.X is not equal to
-       wasm.functionEntry(N) in Safari, despite being so in the other
-       browsers.
-    */
-    /**
-       Find a mapping for SQLITE_WASM_DEALLOC, which the API
-       guarantees is a WASM pointer to the same underlying function as
-       wasm.dealloc() (noting that wasm.dealloc() is permitted to be a
-       JS wrapper around the WASM function). There is unfortunately no
-       O(1) algorithm for finding this pointer: we have to walk the
-       WASM indirect function table to find it. However, experience
-       indicates that that particular function is always very close to
-       the front of the table (it's been entry #3 in all relevant
-       tests).
-    */
-    const dealloc = wasm.exports[sqlite3.config.deallocExportName];
-    const nFunc = wasm.functionTable().length;
-    let i;
-    for(i = 0; i < nFunc; ++i){
-      const e = wasm.functionEntry(i);
-      if(dealloc === e){
-        capi.SQLITE_WASM_DEALLOC = i;
-        break;
-      }
-    }
-    if(dealloc !== wasm.functionEntry(capi.SQLITE_WASM_DEALLOC)){
-      toss("Internal error: cannot find function pointer for SQLITE_WASM_DEALLOC.");
-    }
-  }
 
   /**
      Signatures for the WASM-exported C-side functions. Each entry
@@ -10960,9 +10895,15 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   */
   const bindingSignatures = {
     core: [
-      // Please keep these sorted by function name!
+      /* Please keep these sorted by function name! No algos rely
+         on that but it helps human eyeballs. */
       ["sqlite3_aggregate_context","void*", "sqlite3_context*", "int"],
       /* sqlite3_auto_extension() has a hand-written binding. */
+      ["sqlite3_backup_init", "sqlite3_backup*", "sqlite3*", "string", "sqlite3*", "string"],
+      ["sqlite3_backup_step", "int", "sqlite3_backup*", "int"],
+      ["sqlite3_backup_finish", "int", "sqlite3_backup*"],
+      ["sqlite3_backup_remaining", "int", "sqlite3_backup*"],
+      ["sqlite3_backup_pagecount", "int", "sqlite3_backup*"],
       /* sqlite3_bind_blob() and sqlite3_bind_text() have hand-written
          bindings to permit more flexible inputs. */
       ["sqlite3_bind_double","int", "sqlite3_stmt*", "int", "f64"],
@@ -10985,10 +10926,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       ]],
       ["sqlite3_busy_timeout","int", "sqlite3*", "int"],
       /* sqlite3_cancel_auto_extension() has a hand-written binding. */
-      /* sqlite3_close_v2() is implemented by hand to perform some
-         extra work. */
       ["sqlite3_changes", "int", "sqlite3*"],
       ["sqlite3_clear_bindings","int", "sqlite3_stmt*"],
+      ["sqlite3_close_v2", "int", "sqlite3*"],
       ["sqlite3_collation_needed", "int", "sqlite3*", "*", "*"/*=>v(ppis)*/],
       ["sqlite3_column_blob","*", "sqlite3_stmt*", "int"],
       ["sqlite3_column_bytes","int", "sqlite3_stmt*", "int"],
@@ -11136,19 +11076,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
          working.  Rather than fix it, it was removed because testing
          the fix brought the huge potential for memory leaks to the
          forefront.
+
+
       */
       ["sqlite3_set_auxdata", undefined, [
-        "sqlite3_context*", "int", "*",
-        true
-          ? "*"
-          : new wasm.xWrap.FuncPtrAdapter({
-            /* If we can find a way to automate their cleanup, JS functions can
-               be auto-converted with this. */
-            name: 'xDestroyAuxData',
-            signature: 'v(p)',
-            contextKey: (argv, argIndex)=>argv[0/* sqlite3_context* */]
-          })
-      ]],
+        "sqlite3_context*", "int", "*","*"]],
       ['sqlite3_set_errmsg', 'int', 'sqlite3*', 'int', 'string'],
       ["sqlite3_shutdown", undefined],
       ["sqlite3_sourceid", "string"],
@@ -11604,7 +11536,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      Prepare JS<->C struct bindings for the non-opaque struct types we
      need...
   */
-  sqlite3.StructBinder = globalThis.Jaccwabyt({
+  sqlite3.StructBinder = Jaccwabyt({/*injected via preprocessor*/
     heap: wasm.heap8u,
     alloc: wasm.alloc,
     dealloc: wasm.dealloc,
@@ -11615,7 +11547,6 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
                      later: it probably should have been '$$', but see
                      the previous sentence.) */ '$'
   });
-  delete globalThis.Jaccwabyt;
 
   {// wasm.xWrap() bindings...
 
@@ -11630,8 +11561,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        The 'string:static' argument adapter treats its argument as
        either...
 
-       - WASM pointer: assumed to be a long-lived C-string which gets
-         returned as-is.
+       - If wasm.isPtr(v) is true it is assumed to be a long-lived
+         C-string pointer which gets returned as-is.
 
        - Anything else: gets coerced to a JS string for use as a map
          key. If a matching entry is found (as described next), it is
@@ -11653,8 +11584,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       function(v){
         if(wasm.isPtr(v)) return v;
         v = ''+v;
-        let rc = this[v];
-        return rc || (this[v] = wasm.allocCString(v));
+        return this[v] ??= wasm.allocCString(v);
       }.bind(Object.create(null))
     );
 
@@ -11670,6 +11600,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       /*a class which no value can ever be an instance of*/
     };
     wasm.xWrap.argAdapter('sqlite3_filename', __xArgPtr)
+    ('sqlite3_backup*', __xArgPtr)
     ('sqlite3_context*', __xArgPtr)
     ('sqlite3_value*', __xArgPtr)
     ('void*', __xArgPtr)
@@ -11721,6 +11652,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     */
     const __xRcPtr = wasm.xWrap.resultAdapter('*');
     wasm.xWrap.resultAdapter('sqlite3*', __xRcPtr)
+    ('sqlite3_backup*', __xRcPtr)
     ('sqlite3_context*', __xRcPtr)
     ('sqlite3_stmt*', __xRcPtr)
     ('sqlite3_value*', __xRcPtr)
@@ -11796,7 +11728,42 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       toss("Maintenance required: increase sqlite3__wasm_enum_json()'s",
            "static buffer size!");
     }
-    wasm.ctype = JSON.parse(wasm.cstrToJs(cJson));
+    const j = wasm.cstrToJs(cJson);
+    //sqlite3.config.error("cJson JSON length:",j.length);
+    wasm.ctype = JSON.parse(j);
+    if( wasm.exports.sqlite3__wasm_disposal_notifier ){
+    /* Redirect the SQLITE_DISPOSAL_NOTIFIER callback installed by
+       sqlite3-wasm.c to JS. */
+      util.disposers = Object.assign(Object.create(null),{
+        /* Lists of disposer callbacks which are passed the WASM pointer
+           of an object which is currently being finalized from
+           WASM. These are triggered via the SQLITE_DISPOSAL_NOTIFIER
+           callback which sqlite3-wasm.c installs. The C side of this
+           ensures that these callbacks are never passed NULL.
+           Downstream library bootstrapping code may append callbacks to
+           these (e.g. oo1 does so). */
+        db: [], stmt: []
+      });
+      /* Map type IDs to names to simplify $callback() below. */
+      util.disposers[1] = util.disposers.db;
+      util.disposers[2] = util.disposers.stmt;
+      const funcNr = wasm.installFunction("v(ip)", (tid,ptr)=>{
+        //sqlite3.config.debug("WasmDisposalNotifier:",tid,ptr);
+        const li = util.disposers[tid]
+              ?? toss("Internal bug: invalid disposal type ID",tid);
+        for(const d of li){
+          try{d(ptr)}
+          catch(e){
+            sqlite3.config.error("on-dispose handler type",
+                                 tid,"threw:",e,d);
+          }
+        }
+      });
+      wasm.pokePtr(wasm.exports.sqlite3__wasm_disposal_notifier(), funcNr);
+    }else{
+      toss("Expecting WasmDisposalNotifier to have been exported.");
+    }
+
     // Groups of SQLITE_xyz macros...
     const defineGroups = ['access', 'authorizer',
                           'blobFinalizers', 'changeset',
@@ -11837,6 +11804,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     const notThese = Object.assign(Object.create(null),{
       // For each struct to NOT register, map its name to true:
       WasmTestStruct: true,
+      WasmDisposalNotifier: true,
       /* sqlite3_index_info and friends require int64: */
       sqlite3_index_info: !wasm.bigIntEnabled,
       sqlite3_index_constraint: !wasm.bigIntEnabled,
@@ -11892,7 +11860,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      UDFs and collations so that sqlite3_close_v2() can clean up any
      automated JS-to-WASM function conversions installed by those.
   */
-  const __argPDb = (pDb)=>wasm.xWrap.argAdapter('sqlite3*')(pDb);
+  const __argPDb = wasm.xWrap.argAdapter('sqlite3*');
   const __argStr = (str)=>wasm.isPtr(str) ? wasm.cstrToJs(str) : str;
   const __dbCleanupMap = function(
     pDb, mode/*0=remove, >0=create if needed, <0=do not create if missing*/
@@ -11961,6 +11929,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   */
   __dbCleanupMap.cleanup = function(pDb){
     pDb = __argPDb(pDb);
+    //sqlite3.config.warn("disposing pDb",pDb);
     //wasm.xWrap.FuncPtrAdapter.debugFuncInstall = false;
     /**
        Installing NULL functions in the C API will remove those
@@ -12040,16 +12009,12 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     delete m.wudf;
   }/*__dbCleanupMap.cleanup()*/;
 
-  {/* Binding of sqlite3_close_v2() */
-    const __sqlite3CloseV2 = wasm.xWrap("sqlite3_close_v2", "int", "sqlite3*");
-    capi.sqlite3_close_v2 = function(pDb){
-      if(1!==arguments.length) return __dbArgcMismatch(pDb, 'sqlite3_close_v2', 1);
-      if(pDb){
-        try{__dbCleanupMap.cleanup(pDb)} catch(e){/*ignored*/}
-      }
-      return __sqlite3CloseV2(pDb);
-    };
-  }/*sqlite3_close_v2()*/
+  util.disposers.db.push(
+    /* When a db is disposed from C, this will clean up the various
+       state we've bound in __dbCleanupMap, e.g. JS-to-WASM function
+       conversions for the tracer. */
+    __dbCleanupMap.cleanup
+  );
 
   if(capi.sqlite3session_create){
     const __sqlite3SessionDelete = wasm.xWrap(
@@ -12187,7 +12152,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
                 callback(pCtx, ...capi.sqlite3_values_to_js(argc, pArgv))
               );
             }catch(e){
-              //console.error('xFunc() caught:',e);
+              //sqlite3.config.error('xFunc() caught:',e);
               capi.sqlite3_result_error_js(pCtx, e);
             }
           };
@@ -12199,7 +12164,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         callProxy: (callback)=>{
           return (pVoid)=>{
             try{ callback(pVoid) }
-            catch(e){ console.error("UDF xDestroy method threw:",e) }
+            catch(e){ sqlite3.config.error("UDF xDestroy(",pVoid,") threw:",e) }
           };
         }
       }
@@ -12257,7 +12222,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         }
         return rc;
       }catch(e){
-        console.error("sqlite3_create_function_v2() setup threw:",e);
+        sqlite3.config.error("sqlite3_create_function_v2() setup threw:",e);
         return util.sqlite3__wasm_db_error(pDb, e, "Creation of UDF threw: "+e);
       }
     };
@@ -12303,7 +12268,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           }
           return rc;
         }catch(e){
-          console.error("sqlite3_create_window_function() setup threw:",e);
+          sqlite3.config.error("sqlite3_create_window_function() setup threw:",e);
           return util.sqlite3__wasm_db_error(pDb, e, "Creation of UDF threw: "+e);
         }
       };
@@ -12341,6 +12306,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     }
 
   }/*sqlite3_create_function_v2() and sqlite3_create_window_function() proxies*/;
+
+  /* Warn if client-level code makes use of FuncPtrAdapter. */
+  wasm.xWrap.FuncPtrAdapter.warnOnUse = true;
 
   {/* Special-case handling of sqlite3_prepare_v2() and
       sqlite3_prepare_v3() */
@@ -12444,8 +12412,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         return __bindText(pStmt, iCol, text, nText, xDestroy);
       }else if(text instanceof ArrayBuffer){
         text = new Uint8Array(text);
-      }else if(Array.isArray(pMem)){
-        text = pMem.join('');
+      }else if(Array.isArray(text)){
+        text = text.join('');
       }
       let p, n;
       try{
@@ -12453,7 +12421,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           p = wasm.allocFromTypedArray(text);
           n = text.byteLength;
         }else if('string'===typeof text){
-          [p, n] = wasm.allocCString(text);
+          [p, n] = wasm.allocCString(text, true);
         }else{
           return util.sqlite3__wasm_db_error(
             capi.sqlite3_db_handle(pStmt), capi.SQLITE_MISUSE,
@@ -12487,7 +12455,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           p = wasm.allocFromTypedArray(pMem);
           n = nMem>=0 ? nMem : pMem.byteLength;
         }else if('string'===typeof pMem){
-          [p, n] = wasm.allocCString(pMem);
+          [p, n] = wasm.allocCString(pMem, true);
         }else{
           return util.sqlite3__wasm_db_error(
             capi.sqlite3_db_handle(pStmt), capi.SQLITE_MISUSE,
@@ -12628,8 +12596,160 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     };
   }/* auto-extension */
 
-  /* Warn if client-level code makes use of FuncPtrAdapter. */
-  wasm.xWrap.FuncPtrAdapter.warnOnUse = true;
+  {/* sqlite3_js_on_pointer_dispose() */
+    const __jsOnDisposeTypes = (()=>{
+      /* Map of type names to Map(ptr, Set<Function>) */
+      const jodt = util.nu({
+        /* Lazily populated. */
+        "sqlite3*": null,
+        "sqlite3_stmt*": null
+      });
+      for( const e of [['db','sqlite3*'], ['stmt','sqlite3_stmt*']] ){
+        const [disposerKey, typeName] = e;
+        util.disposers[disposerKey].push((ptr)=>{
+          /* Call all callbacks queued for the given ptr/typeName
+             combination and clear that queue. */
+          const di = jodt[typeName];
+          const set = di?.get?.(ptr);
+          if( !set /* pointers for _all_ disposals come through here
+                      but we only act on the ones in our Set. */ ) return;
+          //sqlite3.config.debug("jopd",ptr,di,set);
+          di.delete(ptr);
+          for(const f of set){
+            try{f(ptr)} catch(e){
+              sqlite3.config.error(
+                "sqlite3_js_on_pointer_dispose(",
+                t,ptr,f,") callback threw", e
+              );
+            }
+          }
+        });
+      }
+      return jodt;
+    })();
+
+    /**
+       Sets up the given callback to be called when the given WASM
+       pointer is finalized by the library. The purposes of this is to
+       provide client code with a way to map JS state to native
+       pointers in such a way that the state can be cleaned up
+       regardless of how the natives are finalized.
+
+       typeName describes what data type ptr is. It must be one of:
+
+       "sqlite3*", "sqlite3_stmt*"
+
+       and the ptr argument must be a non-null pointer to that type.
+
+       The callback must be either a Function or a WASM function
+       pointer[^1] to a function with the signature `void(*)(void*)`,
+       a.k.a. "v(p)" in the library's function-binding parlance.
+
+       It is legal to call this multiple times for a given combination
+       of pointer and callback. Each callback will be added to the
+       queue only once for each distinct callback reference, with the
+       caveat noted below regarding callback references. That is,
+       calling it N times with the same ptr/callback combination will
+       only install the callback once, but N calls with N distinct
+       callbacks will install all N.
+
+       When used in loops or client functions which may see the same
+       pointer multiple times, it is generally important to **not pass
+       function literals**, as each such literal is a different
+       instance, so an identical callback may be added N times for a
+       given pointer. Functions should be assigned to symbols and
+       those symbols should be passed in so that callback
+       deduplication works:
+
+       ```
+       // NO:
+       sqlite3_js_on_pointer_dispose(..., (x)=>...);
+       // YES:
+       const myFunc = (x)=>...;
+       ...
+       sqlite3_js_on_pointer_dispose(..., myFunc);
+       // Also YES:
+       let myFunc;
+       ...
+       sqlite3_js_on_pointer_dispose(..., (myFunc ??= (x)=>...));
+       ```
+
+       For single-call cases, e.g. when passing a newly-initialized db
+       or statement, a function literal is perfectly fine. Within
+       loops and client-defined functions which are called more than
+       once per native instance, function literals will cause grief in
+       the form of potentially registering a separate callback for
+       each invocation of the SQL function.
+
+       On success it returns an unspecified truthy value. On error
+       (argument validation issues) it returns an unspecified falsy
+       value and has no side-effects. It does not throw because it's
+       intended to be usable from cases where throwing is not
+       permitted, but it only fails for argument validation.
+
+       When SQLite is about to free that pointer, all callbacks
+       queued for it will be passed that pointer and then the
+       callback queue for that pointer is cleared.
+
+       Because the callback is called during the native-level
+       finalization process, it must observe certain limitations:
+
+       - It absolutely must not finalize the object, or results are
+       well and truly undefined. Best case, a WASM crash.
+
+       - Because multiple on-dispose listeners may be installed for
+       any given pointer, the callback must not leave the object in an
+       unusable state.
+
+       - It should not perform "real work" with the pointer. e.g. a
+       finalizing statement must not be stepped nor its columns
+       fetched. A finalizing db should probably not run new
+       queries.
+
+       - Any exceptions are ignored but may trigger an alert via
+       sqlite3.config.error().
+
+       Ideally, such callbacks do nothing more than remove any state
+       which they have mapped to the given pointer value, without
+       actually trying to use the object referred to by that pointer.
+       Sometimes, however, cleanup work may be necessary which
+       involves judicious use of that type's methods.
+
+       Added in 3.55.0.
+
+       Design note: ideally we could support `sqlite3_context*`, as
+       that would neatly tie in cleanup for user-defined SQL
+       functions.  However, the C APIs do not guaranty stability of
+       those pointers across calls. It currently provides
+       _unguaranteed_ stability in two cases but does not for any
+       aggregate-specific cases, making it unsuitable for the problem
+       this API addresses (pun not intended).
+
+       [^1]: Though callback may be a WASM function pointer, that is
+         actually less efficient than passing a JS function. The
+         on-dispose dispatching is called from native code, invoking a
+         JS function which the library connects to it during
+         bootstrapping.  sqlite3_js_on_pointer_dispose() receives the
+         notifications "second hand" through that mechanism.  If
+         callback is a WASM function, invoking it adds one more step
+         from JS-space into C-space and back.
+    */
+    capi.sqlite3_js_on_pointer_dispose = function(typeName, ptr, callback){
+      if( !ptr || !wasm.isPtr(ptr) ) return null;
+      else if( !(callback instanceof Function)
+               && !(callback = wasm.functionEntry(callback)) ){
+        return undefined;
+      }
+      else if( !Object.prototype.hasOwnProperty.call(__jsOnDisposeTypes, typeName) ){
+        return false;
+      }
+      const map = __jsOnDisposeTypes[typeName] ??= new Map;
+      if( !map.get(ptr)?.add?.(callback) ){
+        map.set(ptr, new Set([callback]));
+      }
+      return true;
+    };
+  }
 
   const StructBinder = sqlite3.StructBinder
   /* we require a local alias b/c StructBinder is removed from the sqlite3
@@ -12659,7 +12779,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      thing as this one, permitting calls to be chained.
 
      If called with only 1 arg, it has no side effects but returns a
-     func with the same signature as described above.
+     func proxying this one which takes (name,func) arguments and
+     curries the other two.
 
      ACHTUNG: because we cannot generically know how to transform JS
      exceptions into result codes, the installed functions do no
@@ -12678,13 +12799,13 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   const installMethod = function callee(
     tgt, name, func, applyArgcCheck = callee.installMethodArgcCheck
   ){
-    if(!(tgt instanceof StructBinder.StructType)){
-      toss("Usage error: target object is-not-a StructType.");
-    }else if(!(func instanceof Function) && !wasm.isPtr(func)){
-      toss("Usage error: expecting a Function or WASM pointer to one.");
-    }
     if(1===arguments.length){
       return (n,f)=>callee(tgt, n, f, applyArgcCheck);
+    }
+    if(!(tgt instanceof StructBinder.StructType)){
+      toss("Usage error: target object is-not-a StructType.");
+    }else if(!(func instanceof Function) && !wasm.functionEntry(func)){
+      toss("Usage error: expecting a Function or WASM pointer to one.");
     }
     if(!callee.argcProxy){
       callee.argcProxy = function(tgt, funcName, func,sig){
@@ -12697,8 +12818,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           return func.apply(this, args);
         }
       };
-      /* An ondispose() callback for use with
-         StructBinder-created types. */
+      /* An ondispose() callback for use with StructBinder-created
+         instances. It removes all WASM functions which were installed
+         as proxies into `this` by installMethod(). */
       callee.removeFuncList = function(){
         if(this.ondispose.__removeFuncList){
           this.ondispose.__removeFuncList.forEach(
@@ -12728,14 +12850,14 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           ? callee.argcProxy(tgt, memKey, func, sigN)
           : func;
     if(wasm.isPtr(fProxy)){
-      if(fProxy && !wasm.functionEntry(fProxy)){
+      if(!fProxy || !wasm.functionEntry(fProxy)){
         toss("Pointer",fProxy,"is not a WASM function table entry.");
       }
       tgt[memKey] = fProxy;
     }else{
       const pFunc = wasm.installFunction(fProxy, sigN);
       tgt[memKey] = pFunc;
-      if(!tgt.ondispose || !tgt.ondispose.__removeFuncList){
+      if( !tgt.ondispose?.__removeFuncList ){
         tgt.addOnDispose('ondispose.__removeFuncList handler',
                          callee.removeFuncList);
         tgt.ondispose.__removeFuncList = [];
@@ -12822,7 +12944,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   WASM build. It requires that sqlite3-api-glue.js has already run
   and it installs its deliverable as sqlite3.oo1.
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   const toss3 = (...args)=>{throw new sqlite3.SQLite3Error(...args)};
 
   const capi = sqlite3.capi, wasm = sqlite3.wasm, util = sqlite3.util;
@@ -12859,6 +12981,23 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   */
   const __ptrMap = new WeakMap();
   /**
+     Map of (cPointer to X):
+
+     - (sqlite3*) to DB instances, but only to instances which own
+     their db handle pointer. It's possible to share a C handle across
+     multiple DB instances but integrating a clean disconnect from
+     those using this mechanism has proven tricky.
+
+     - (sqlite3_stmt*) to DB.Stmt
+
+     For use by the disposer hook, so that we can properly unplug
+     native handles from their JS objects if the native handle is
+     closed using sqlite3_close_v2() resp. sqlite3_finalize().
+
+     This cannot be a WeakMap because their keys must be objects.
+  */
+  const __disposerMap = new Map();
+  /**
      A Set of oo1.DB or oo1.Stmt objects which are proxies for
      (sqlite3*) resp. (sqlite3_stmt*) pointers which themselves are
      owned elsewhere. Objects in this Set do not own their underlying
@@ -12874,8 +13013,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   */
   const __doesNotOwnHandle = new Set();
   /**
-     Map of DB instances to objects, each object being a map of Stmt
-     wasm pointers to Stmt objects.
+     Map of DB instances to objects, each object being a map of
+     sqlite3_stmt wasm pointers to Stmt objects.
   */
   const __stmtMap = new WeakMap();
 
@@ -13005,6 +13144,10 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     }
     __ptrMap.set(this, pDb);
     __stmtMap.set(this, Object.create(null));
+    if( !__disposerMap.has(pDb) ){
+      /* Only register the prime instance with the disposer. */
+      __disposerMap.set(pDb, this);
+    }
     if( !opt['sqlite3*'] ){
       try{
         // Check for per-VFS post-open SQL/callback...
@@ -13209,6 +13352,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     __ptrMap.set(this, arguments[1]);
     if( arguments.length>3 && !arguments[3] ){
       __doesNotOwnHandle.add(this);
+    }else{
+      /* Only the prime instances go into __disposerMap. */
+      __disposerMap.set(arguments[1], this);
     }
   };
 
@@ -13357,7 +13503,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     const stmt = db.prepare(sql);
     try {
       const rc = stmt.bind(bind).step() ? stmt.get(...getArgs) : undefined;
-      stmt.reset(/*for INSERT...RETURNING locking case*/);
+      stmt.reset(/*for INSERT...RETURNING locking case
+                   https://sqlite.org/forum/forumpost/c411b3a9143d02dce */);
       return rc;
     }finally{
       stmt.finalize();
@@ -13372,6 +13519,57 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         (db, sql, bind, rowMode)=>db.exec({
           sql, bind, rowMode, returnValue: 'resultRows'
         });
+
+  /**
+     Internal impl of DB.Stmt APIs which fetch a column. The caller is
+     required to have validated the ndx value before calling this (see
+     affirmColIndex()). The purpose of this impl is to speed up such
+     operations which loop, to avoid having to validate the index on
+     each iteration. The arguments are as documented for Stmt.get()
+     with the exception that ndx must be an in-range interger (that
+     function handles the other cases and proxies them to this one).
+  */
+  const __stmtGetColumn = (stmt, ndx, asType)=>{
+    switch(undefined===asType
+           ? capi.sqlite3_column_type(stmt.pointer, ndx)
+           : asType){
+        case capi.SQLITE_NULL: return null;
+        case capi.SQLITE_INTEGER:{
+          if(wasm.bigIntEnabled){
+            const rc = capi.sqlite3_column_int64(stmt.pointer, ndx);
+            if(rc>=Number.MIN_SAFE_INTEGER && rc<=Number.MAX_SAFE_INTEGER){
+              return Number(rc).valueOf();
+            }
+            return rc;
+          }else{
+            const rc = capi.sqlite3_column_double(stmt.pointer, ndx);
+            if(rc>Number.MAX_SAFE_INTEGER || rc<Number.MIN_SAFE_INTEGER){
+              toss3("Integer is out of range for JS integer range: "+rc);
+            }
+            return util.isInt32(rc) ? (rc | 0) : rc;
+          }
+        }
+        case capi.SQLITE_FLOAT:
+          return capi.sqlite3_column_double(stmt.pointer, ndx);
+        case capi.SQLITE_TEXT:
+          return capi.sqlite3_column_text(stmt.pointer, ndx);
+        case capi.SQLITE_BLOB: {
+          const n = capi.sqlite3_column_bytes(stmt.pointer, ndx),
+                ptr = capi.sqlite3_column_blob(stmt.pointer, ndx),
+                rc = new Uint8Array(n);
+          if(n){
+            rc.set(wasm.heap8u().slice(Number(ptr), Number(ptr)+n), 0);
+            if(stmt.db._blobXfer instanceof Array){
+              stmt.db._blobXfer.push(rc.buffer);
+            }
+          }
+          return rc;
+        }
+        default: toss3("Don't know how to translate",
+                       "type of result column #"+ndx+".");
+    }
+    toss3("Not reached.");
+  };
 
   /**
      Expects to be given a DB instance or an `sqlite3*` pointer (may
@@ -13390,6 +13588,85 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      If it does not throw, it returns its first argument.
   */
   DB.checkRc = (db,resultCode)=>checkSqlite3Rc(db,resultCode);
+
+  /**
+     Internal helper for __oo1NativeDisposerDB and
+     __oo1NativeDisposerStmt.  Detaches any non-owning handles shared
+     via DB/Stmt.wrapHandle() which refer to the owning pointer ptr,
+     cleanly invalidating them so that they do not point to stale
+     pointers.
+  */
+  const __disposerUnowned = (lbl, ptr, disposer)=>{
+    const unowned = Array.from(__doesNotOwnHandle).filter(x=>ptr===x.pointer);
+    if( unowned.length ){
+      sqlite3.config.warn("Closing",lbl,"handle",
+                          ptr,"out from under shared holders.",
+                         unowned);
+      /* Two-pass to prevent further recursion. */
+      for(const u of unowned) __doesNotOwnHandle.delete(u);
+      for(const u of unowned) disposer(ptr, u);
+    }
+  };
+  /**
+     Hook for SQLITE_DISPOSAL_NOTIFIER. Expects ptr to be an
+     (sqlite3*), for which it unmaps any state to its partner DB
+     object (if any). The o arg is intended to be `this` from
+     DB.close().
+  */
+  const __oo1NativeDisposerDB = (ptr, o)=>{
+    o ??= __disposerMap.get(ptr);
+    //sqlite3.config.warn("__oo1NativeDisposerDB", ptr, o);
+    if( !o ) return;
+    __doesNotOwnHandle.delete(o);
+    if( o===__disposerMap.get(ptr) ){
+      /* The prime instance. */
+      __disposerMap.delete(ptr);
+      __disposerUnowned('DB', ptr, __oo1NativeDisposerDB);
+    }
+    const st = __stmtMap.get(o);
+    __stmtMap.delete(o);
+    if( st ){
+      for(const s of Object.values(st)){
+        try{s.finalize()}
+        catch(ex){/*ignore*/}
+      }
+    }
+    __ptrMap.delete(o);
+  };
+
+  /** DB.Stmt counterpart of __oo1NativeDisposerDB().  The o arg is
+      intended to be `this` from Stmt.finalize(). */
+  const __oo1NativeDisposerStmt = (ptr, o)=>{
+    o ??= __disposerMap.get(ptr);
+    //sqlite3.config.warn("__oo1NativeDisposerStmt", ptr, o);
+    if( !o ) return;
+    delete  __stmtMap.get(o.db)?.[ptr];
+    delete o.db;
+    __execLock.delete(o);
+    __stmtMayGet.delete(o);
+    __doesNotOwnHandle.delete(o);
+    if( o===__disposerMap.get(ptr) ){
+      /* The prime instance. */
+      __disposerMap.delete(ptr);
+      __disposerUnowned('Stmt', ptr, __oo1NativeDisposerStmt);
+    }
+    __ptrMap.delete(o);
+  };
+  util.disposers.db.push(__oo1NativeDisposerDB);
+  util.disposers.stmt.push(__oo1NativeDisposerStmt);
+
+  /**
+     Helper for DB.transaction() and DB.savepoint(). If (sqlite3*)
+     dbPtr is truthy and not in autocommit mode, sqlite3_exec()'s the
+     given SQL code (rollback command(s)). See bugs:970ffc0748 for why
+     this exists.
+  */
+  const __tryToRollBack = (dbPtr, sql)=>{
+    if( dbPtr && !capi.sqlite3_get_autocommit(dbPtr) ){
+      try{ capi.sqlite3_exec(dbPtr, sql, null, null, null) }
+      catch(e){/*ignored - we're already propagating an exception*/}
+    }
+  };
 
   DB.prototype = {
     /** Returns true if this db handle is open, else false. */
@@ -13428,27 +13705,37 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        If this instance was created using DB.wrapHandle() and does not
        own this.pointer then it does not close the db handle but it
        does perform all other work, such as calling onclose callbacks
-       and disassociating this object from this.pointer.
+       (which are local to that instance) and disassociating this
+       object from its native this.pointer.
+
+       As of version 3.55.0, DB objects are disassociated from their
+       native counterpart if the native is passed to
+       sqlite3_close_v2().  A side-effect of that is that this
+       function becomes a no-op if a db handle is closed that way.
+       i.e. onclose handlers will not be called. Prior to that change,
+       passing such a pointer to sqlite3_close_v2() invoked undefined
+       behavior. Design note: the onclose handlers are not called in
+       that case because they are feature of this method, not of the
+       db handle. We "could", with only a small amount of acrobatics,
+       call onclose handlers even in that case, but it does not seem
+       like the right thing to do. Clients wishing to apply the
+       callbacks regardless of how the handle is closed simply need to
+       bind the onclose handlers to the underlying db pointer using
+       sqlite3_js_on_pointer_dispose().
     */
     close: function(){
       const pDb = this.pointer;
       if(pDb){
-        if(this.onclose && (this.onclose.before instanceof Function)){
-          try{this.onclose.before(this)}
+        const owns = !__doesNotOwnHandle.delete(this);
+        const onclose = this.onclose;
+        delete this.onclose/*avoid a recursion case*/;
+        if(onclose?.before instanceof Function){
+          try{onclose.before(this)}
           catch(e){/*ignore*/}
         }
-        Object.keys(__stmtMap.get(this)).forEach((k,s)=>{
-          if(s && s.pointer){
-            try{s.finalize()}
-            catch(e){/*ignore*/}
-          }
-        });
-        __ptrMap.delete(this);
-        __stmtMap.delete(this);
-        if( !__doesNotOwnHandle.delete(this) ){
-          capi.sqlite3_close_v2(pDb);
-        }
-        if(this.onclose && (this.onclose.after instanceof Function)){
+        __oo1NativeDisposerDB(pDb, this);
+        if( owns ) capi.sqlite3_close_v2(pDb);
+        if(onclose?.after instanceof Function){
           try{this.onclose.after(this)}
           catch(e){/*ignore*/}
         }
@@ -14032,8 +14319,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     selectValues: function(sql,bind,asType){
       const stmt = this.prepare(sql), rc = [];
       try {
+        affirmColIndex(stmt, 0);
         stmt.bind(bind);
-        while(stmt.step()) rc.push(stmt.get(0,asType));
+        while(stmt.step()) rc.push(
+          __stmtGetColumn(stmt, 0, asType)
+        );
         stmt.reset(/*for INSERT...RETURNING locking case*/);
       }finally{
         stmt.finalize();
@@ -14096,10 +14386,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
     /**
        Returns the number of currently-opened Stmt handles for this db
-       handle, or 0 if this DB instance is closed. Note that only
-       handles prepared via this.prepare() are counted, and not
-       handles prepared using capi.sqlite3_prepare_v3() (or
-       equivalent).
+       handle, or 0 if this DB instance is closed. Only handles
+       prepared via this.prepare() are counted, and not handles
+       prepared using capi.sqlite3_prepare_v3() (or equivalent).
     */
     openStatementCount: function(){
       return this.pointer ? Object.keys(__stmtMap.get(this)).length : 0;
@@ -14110,7 +14399,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        rolls back or commits the transaction, depending on whether the
        callback throws. The callback is passed this db object as its
        only argument. On success, returns the result of the
-       callback. Throws on error.
+       callback. Throws or propagates an exception on error.
 
        Transactions may not be nested, so this will throw if it is
        called recursively. For nested transactions, use the
@@ -14139,7 +14428,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         this.exec("COMMIT");
         return rc;
       }catch(e){
-        this.exec("ROLLBACK");
+        __tryToRollBack(this.pointer, "ROLLBACK");
         throw e;
       }
     },
@@ -14159,7 +14448,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         this.exec("RELEASE oo1");
         return rc;
       }catch(e){
-        this.exec("ROLLBACK to SAVEPOINT oo1; RELEASE SAVEPOINT oo1");
+        __tryToRollBack(this.pointer,
+                        "ROLLBACK to SAVEPOINT oo1; RELEASE SAVEPOINT oo1");
         throw e;
       }
     },
@@ -14365,7 +14655,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
             }
           }else{ // !int32, !bigint
             val = Number(val);
-            if(wasm.bigIntEnabled && Number.isInteger(val)){
+            if(wasm.bigIntEnabled && Number.isInteger(val)
+               && util.bigIntFits64(val)){
               m = capi.sqlite3_bind_int64;
             }else{
               m = capi.sqlite3_bind_double;
@@ -14416,22 +14707,27 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
        If Stmt does not own its underlying (sqlite3_stmt*) (see
        Stmt.wrapHandle()) then this function will not pass it to
-       sqlite3_finalize().
+       sqlite3_finalize() and will return 0.
+
+       As of version 3.55, passing this object to sqlite3_finalize()
+       is well-behaved, in that it will clean up the various
+       oo1-related internal bookkeeping. It will, however, also bypass
+       the statement-locking checks, enabling it to be (illegally)
+       finalized at times when this method would otherwise throw.
+       In prior versions doing so would leave this object holding
+       a stale pointer.
     */
     finalize: function(){
       const ptr = this.pointer;
       if(ptr){
         affirmNotLockedByExec(this,'finalize()');
-        const rc = (__doesNotOwnHandle.delete(this)
-                    ? 0
-                    : capi.sqlite3_finalize(ptr));
-        delete __stmtMap.get(this.db)[ptr];
-        __ptrMap.delete(this);
-        __execLock.delete(this);
-        __stmtMayGet.delete(this);
-        delete this.parameterCount;
-        delete this.db;
-        return rc;
+        if( __doesNotOwnHandle.delete(this) ){
+          __oo1NativeDisposerStmt(ptr, this);
+          return 0;
+        }
+        return capi.sqlite3_finalize(
+          ptr /* triggers __oo1NativeDisposerStmt */
+        );
       }
     },
     /**
@@ -14457,6 +14753,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        also called, otherwise any existing bindings, along with
        any memory allocated for them, are retained.
 
+       Clients must not use capi.sqlite3_reset() with this object
+       because this method does book-keeping specific to this class,
+       e.g. the pieces which ensure that the column-fetching methods
+       throw when called without a corresponding step().
+
        In versions 3.42.0 and earlier, this function did not throw if
        sqlite3_reset() returns non-0, but it was discovered that
        throwing (or significant extra client-side code) is necessary
@@ -14473,6 +14774,32 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       checkSqlite3Rc(this.db, rc);
       return this;
     },
+
+    /**
+       Works like reset() except that it returns the underlying
+       C-level result code instead of throwing if that code represents
+       an error.
+
+       Clients must not use capi.sqlite3_reset() for this purpose
+       because this method (like reset()) does book-keeping specific
+       to this class.
+
+       Throws if an exec() is underway.
+
+       The use case this addresses is when a step() fails due to,
+       e.g., a locking error: a following reset() will report that
+       locking error by throwing and that's sometimes inconvenient.
+
+       Added in 3.54.
+    */
+    resetNoThrow: function(alsoClearBinds){
+      affirmNotLockedByExec(this,'reset()');
+      if(alsoClearBinds) this.clearBindings();
+      const rc = capi.sqlite3_reset(affirmStmtOpen(this).pointer);
+      __stmtMayGet.delete(this);
+      return rc;
+    },
+
     /**
        Binds one or more values to its bindable parameters. It
        accepts 1 or 2 arguments:
@@ -14690,14 +15017,16 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        an exception is thrown.
 
        By default it will determine the data type of the result
-       automatically. If passed a second argument, it must be one
-       of the enumeration values for sqlite3 types, which are
-       defined as members of the sqlite3 module: SQLITE_INTEGER,
-       SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB. Any other value,
-       except for undefined, will trigger an exception. Passing
-       undefined is the same as not passing a value. It is legal
-       to, e.g., fetch an integer value as a string, in which case
-       sqlite3 will convert the value to a string.
+       automatically. If passed a second argument, it must be one of
+       the enumeration values for sqlite3 types, which are defined as
+       members of the sqlite3.capi namespace: SQLITE_INTEGER,
+       SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB. Any other value, except
+       for undefined, will trigger an exception. Passing undefined is
+       the same as not passing a value. It is legal to, e.g., fetch an
+       integer value as a string, in which case sqlite3 will convert
+       the value to a string.
+
+       Blobs are returned as Uint8Array instances.
 
        If ndx is an array, this function behaves a differently: it
        assigns the indexes of the array, from 0 to the number of
@@ -14709,7 +15038,27 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        the values of their corresponding result columns and returns
        that object.
 
-       Blobs are returned as Uint8Array instances.
+       Performance note: this class does not cache its column names
+       because a reprepare may change them and we have(?) no(?) way of
+       hooking into that to invalidate the cache. A side effect of
+       that is that this function, when ndx is an object, has to copy
+       those names from the WASM side on each call. When fetching many
+       objects, DB.exec() can do so more efficiently by caching those
+       names for the duration of the query. In large result sets the
+       runtime difference is human-perceivable.
+
+       Behavior change notice: prior to 3.54, the asType argument was
+       ignored when ndx is an array or object, the justification being
+       that we're generally fetching rows of mixed data types. As of
+       3.54, it still behaves that way when passed the undefined value
+       resp. is not passed a value, but will coerce each column to the
+       requested type if it is not the undefined value. It is not
+       believed that this change adversely affects any existing
+       client-level code because this argument was ignored and
+       applications passing a non-undefined value were not necessarily
+       getting back what they had specified (or did so only because
+       all of the data was of that type, in which case the new
+       behavior is identical for those queries).
 
        Potential TODO: add type ID SQLITE_JSON, which fetches the
        result as a string and passes it (if it's not null) to
@@ -14724,69 +15073,22 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         let i = 0;
         const n = this.columnCount;
         while(i<n){
-          ndx[i] = this.get(i++);
+          ndx[i] = __stmtGetColumn(this, i, asType);
+          ++i;
         }
         return ndx;
       }else if(ndx && 'object'===typeof ndx){
         let i = 0;
         const n = this.columnCount;
         while(i<n){
-          ndx[capi.sqlite3_column_name(this.pointer,i)] = this.get(i++);
+          ndx[capi.sqlite3_column_name(this.pointer,i)] =
+            __stmtGetColumn(this, i, asType);
+          ++i;
         }
         return ndx;
       }
       affirmColIndex(this, ndx);
-      switch(undefined===asType
-             ? capi.sqlite3_column_type(this.pointer, ndx)
-             : asType){
-          case capi.SQLITE_NULL: return null;
-          case capi.SQLITE_INTEGER:{
-            if(wasm.bigIntEnabled){
-              const rc = capi.sqlite3_column_int64(this.pointer, ndx);
-              if(rc>=Number.MIN_SAFE_INTEGER && rc<=Number.MAX_SAFE_INTEGER){
-                /* Coerce "normal" number ranges to normal number values,
-                   and only return BigInt-type values for numbers out of this
-                   range. */
-                return Number(rc).valueOf();
-              }
-              return rc;
-            }else{
-              const rc = capi.sqlite3_column_double(this.pointer, ndx);
-              if(rc>Number.MAX_SAFE_INTEGER || rc<Number.MIN_SAFE_INTEGER){
-                /* Throwing here is arguable but, since we're explicitly
-                   extracting an SQLITE_INTEGER-type value, it seems fair to throw
-                   if the extracted number is out of range for that type.
-                   This policy may be laxened to simply pass on the number and
-                   hope for the best, as the C API would do. */
-                toss3("Integer is out of range for JS integer range: "+rc);
-              }
-              //sqlite3.config.log("get integer rc=",rc,isInt32(rc));
-              return util.isInt32(rc) ? (rc | 0) : rc;
-            }
-          }
-          case capi.SQLITE_FLOAT:
-            return capi.sqlite3_column_double(this.pointer, ndx);
-          case capi.SQLITE_TEXT:
-            return capi.sqlite3_column_text(this.pointer, ndx);
-          case capi.SQLITE_BLOB: {
-            const n = capi.sqlite3_column_bytes(this.pointer, ndx),
-                  ptr = capi.sqlite3_column_blob(this.pointer, ndx),
-                  rc = new Uint8Array(n);
-            if(n){
-              rc.set(wasm.heap8u().slice(Number(ptr), Number(ptr)+n), 0);
-              if(this.db._blobXfer instanceof Array){
-                /* This is an optimization soley for the Worker1 API. It
-                   will transfer these to the main thread directly
-                   instead of copying them. */
-                this.db._blobXfer.push(rc.buffer);
-              }
-            }
-            return rc;
-          }
-          default: toss3("Don't know how to translate",
-                         "type of result column #"+ndx+".");
-      }
-      toss3("Not reached.");
+      return __stmtGetColumn(this, ndx, asType);
     },
     /** Equivalent to get(ndx) but coerces the result to an
         integer. */
@@ -15345,7 +15647,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   ```
 
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 const util = sqlite3.util;
 sqlite3.initWorker1API = function(){
   'use strict';
@@ -15669,7 +15971,7 @@ sqlite3.initWorker1API = function(){
    the creation of JavaScript implementations of sqlite3_vfs.
 */
 'use strict';
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   const wasm = sqlite3.wasm, capi = sqlite3.capi, toss = sqlite3.util.toss3;
   const vfs = Object.create(null);
   sqlite3.vfs = vfs;
@@ -15707,16 +16009,17 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      "vfs", each of which is itself an object with following properties:
 
      - `struct`: an sqlite3.StructBinder.StructType-type struct. This
-       must be a populated (except for the methods) object of type
+       must be a populated object (except for the methods) of type
        sqlite3_io_methods (for the "io" entry) or sqlite3_vfs (for the
        "vfs" entry).
 
      - `methods`: an object mapping sqlite3_io_methods method names
        (e.g. 'xClose') to JS implementations of those methods. The JS
        implementations must be call-compatible with their native
-       counterparts.
+       counterparts. That is: they must accept and return WASM data
+       types.
 
-     For each of those object, this function passes its (`struct`,
+     For each of those objects, this function passes its (`struct`,
      `methods`, (optional) `applyArgcCheck`) properties to
      installMethods().
 
@@ -15773,7 +16076,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
    without virtual table support then this function does nothing.
 */
 'use strict';
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   if( !sqlite3.wasm.exports.sqlite3_declare_vtab ){
     return;
   }
@@ -15833,8 +16136,23 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
   /**
      Internal factory function for xVtab and xCursor impls.
+
+     methodName is the JS-string name of the wrapper.  StructType must
+     be a jaccwabyt StructType constructor.
   */
   const __xWrapFactory = function(methodName,StructType){
+    /**
+       If called with no arguments: creates a new StructType,
+       records its pointer-to-object mapping, and returns
+       it.
+
+       If called with arguments, ptr must (A) be a StructType object
+       or (B) a WASM point (which is assumed to be a native pointer
+       for a StructType instance). For (A), it behaves like the
+       no-args case and returns its first argument. For B then it
+       fetches the associated StructType object and returns it,
+       unmapping that object if removeMapping is true.
+    */
     return function(ptr,removeMapping=false){
       if(0===arguments.length) ptr = new StructType;
       if(ptr instanceof StructType){
@@ -15898,11 +16216,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
          sqlite3_vtab: to be called from sqlite3_module methods which
          take a (sqlite3_vtab*) pointer _except_ for
-         xDestroy()/xDisconnect(), in which case unget() or dispose().
+         xDestroy()/xDisconnect(), which should use unget() or dispose().
 
          sqlite3_vtab_cursor: to be called from any sqlite3_module methods
          which take a `sqlite3_vtab_cursor*` argument except xClose(),
-         in which case use unget() or dispose().
+         which should use unget() or dispose().
 
          Rule to remember: _never_ call dispose() on an instance
          returned by this function.
@@ -15963,7 +16281,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
   /**
      Given an sqlite3_module method name and error object, this
-     function returns sqlite3.capi.SQLITE_NOMEM if (e instanceof
+     function returns sqlite3.capi.SQLITE_NOMEM if (err instanceof
      sqlite3.WasmAllocError), else it returns its second argument. Its
      intended usage is in the methods of a sqlite3_vfs or
      sqlite3_module:
@@ -16004,6 +16322,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     else if(err instanceof sqlite3.SQLite3Error) rc = err.resultCode;
     return rc || capi.SQLITE_ERROR;
   };
+  /**
+     Used by vtab.xError to report errors if it is a function. Clients
+     are free to replace this with their own function, or to a
+     non-function to disable it.
+  */
   vtab.xError.errorReporter = 1 ? sqlite3.config.error.bind(sqlite3.config) : false;
 
   /**
@@ -16011,8 +16334,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      implementations. It must be passed the final argument to one of
      those methods (an output pointer to an int64 row ID) and the
      value to store at the output pointer's address. Returns the same
-     as wasm.poke() and will throw if the 1st or 2nd arguments
-     are invalid for that function.
+     as wasm.poke() and will throw if the 1st or 2nd arguments are
+     invalid for that function.
 
      Example xRowid impl:
 
@@ -16041,9 +16364,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        are not mapped as-is, but are instead wrapped inside wrappers
        which translate exceptions into result codes of SQLITE_ERROR or
        SQLITE_NOMEM, depending on whether the exception is an
-       sqlite3.WasmAllocError. In the case of the xConnect and xCreate
-       methods, the exception handler also sets the output error
-       string to the exception's error string.
+       sqlite3.WasmAllocError.
 
      - OPTIONAL `struct`: a sqlite3.capi.sqlite3_module() instance. If
        not set, one will be created automatically. If the current
@@ -16059,8 +16380,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      If `catchExceptions` is false, it is up to the client to ensure
      that no exceptions escape the methods, as doing so would move
      them through the C API, leading to undefined
-     behavior. (vtab.xError() is intended to assist in reporting
-     such exceptions.)
+     behavior. vtab.xError() is intended to assist in reporting
+     such exceptions.
 
      Certain methods may refer to the same implementation. To simplify
      the definition of such methods:
@@ -16088,7 +16409,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      translated to 0 if the function returns a falsy value (e.g. if it
      does not have an explicit return). If `catchExceptions` is _not_
      active, the method implementations must explicitly return integer
-     values.
+     values (because this method does not wrap such calls to coerce
+     returns to integers).
 
      Throws on error. On success, returns the sqlite3_module object
      (`this` or `opt.struct` or a new sqlite3_module instance,
@@ -16261,7 +16583,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
    e.g. asynchronously post updates to db pages to some back-end for
    backups.
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   if( sqlite3.config.disable?.vfs?.kvvfs ){
     return;
   }
@@ -16596,7 +16918,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
   /**
      Add both store.jzClass and store.jzClass+"-journal"
-     to cache,storagePool.
+     to cache.storagePool.
   */
   const installStorageAndJournal = (store)=>
         cache.storagePool[store.jzClass] =
@@ -16716,7 +17038,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
               ev.data[1] = wcache[args[0]];
               continue;
             }
-            u8enc ??= new TextEncoder('utf-8');
+            u8enc ??= new TextEncoder();
             z0 ??= cache.memBuffer(10);
             z1 ??= cache.memBuffer(11);
             const u = u8enc.encode(args[1]);
@@ -16788,6 +17110,35 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      journal.
   */
   const pFileHandles = new Map();
+
+  /**
+     Map of filename to lock objects with this structure:
+
+     {.lockType: int, .nShared: int}
+
+     Used by xLock(), xUnlock(), and xCheckReservedLock(). Modelled
+     after the "same-process, same-file, different-db-handle" locking
+     in os_unix.c.
+  */
+  const mapPathToLocks = new Map();
+
+  /**
+     Main xUnlock() impl for kvvfs, also used by xClose(). Expects an
+     xOpen()-created file handle object and the second argument to
+     xUnlock(). It returns void.
+  */
+  const unlockFile = function(fh, lockType){
+    if(fh.lockType<=lockType) return;
+    const lk = mapPathToLocks.get(fh.jzClass);
+    if(fh.lockType>capi.SQLITE_LOCK_SHARED){
+      lk.lockType = capi.SQLITE_LOCK_SHARED;
+    }
+    if(lockType===capi.SQLITE_LOCK_NONE && 0===--lk.nShared
+       /* Maintenance reminder: the && ordering is significant */){
+      mapPathToLocks.delete(fh.jzClass);
+    }
+    fh.lockType = lockType;
+  };
 
   /**
      Original WASM functions for methods we partially override.
@@ -16873,29 +17224,25 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           else if(1===nBuf){
             wasm.poke(zBuf, 0);
             return nV;
-          }
-          if( nBuf+1<nV ){
+          }else if( nBuf<nV ){
             toss3(capi.SQLITE_RANGE,
                   "xRcrdRead()",jzClass,jXKey,
                   "input buffer is too small: need",
                   nV,"but have",nBuf);
+          }else if( nBuf > nV + 1 ){
+            nBuf = nV + 1;
           }
           if( 0 ){
             debug("xRcrdRead", nBuf, zClass, wasm.cstrToJs(zClass),
                   wasm.cstrToJs(zKey), nV, jV, store);
           }
-          const zV = cache.memBuffer(0);
-          //if( !zV ) return -3 /*OOM*/;
+          const nCopy = nV<nBuf ? nV : nBuf-1;
           const heap = wasm.heap8();
-          let i;
-          for(i = 0; i < nV; ++i){
-            heap[wasm.ptr.add(zV,i)] = jV.codePointAt(i) & 0xFF;
+          for (let i = 0; i < nCopy; ++i) {
+            heap[wasm.ptr.add(zBuf, i)] = jV.codePointAt(i) & 0xff;
           }
-          heap.copyWithin(
-            Number(zBuf), Number(zV), wasm.ptr.addn(zV, i)
-          );
-          heap[wasm.ptr.add(zBuf, nV)] = 0;
-          return nBuf;
+          heap[wasm.ptr.add(zBuf, nCopy)] = 0;
+          return nCopy;
         }catch(e){
           error("kvrecordRead()",e);
           cache.setError(e);
@@ -16994,7 +17341,12 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
             kvvfs?.log?.xOpen
               && debug("xOpen installed storage handle [",nm, nm+"-journal","]", s);
           }
-          pFileHandles.set(pProtoFile, {store: s, file: f, jzClass});
+          pFileHandles.set(pProtoFile, Object.assign(Object.create(null),{
+            store: s,
+            file: f,
+            jzClass,
+            lockType: 0
+          }));
           s.listeners && notifyListeners('open', s, s.files.length);
           return 0;
         }catch(e){
@@ -17009,8 +17361,19 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         cache.popError();
         try{
           const jzName = wasm.cstrToJs(zName);
-          if( cache.rxJournalSuffix.test(jzName) ){
-            recordHandler.xRcrdDelete(zName, cache.zKeyJrnl);
+          const store = cache.rxJournalSuffix.test(jzName)
+                ? storageForZClass(jzName) : undefined;
+          if( store ){
+            /* The journal record is keyed on the db's name, as it
+               is for the C impl, not on the "-journal" name. */
+            const scope = wasm.scopedAllocPush();
+            try{
+              recordHandler.xRcrdDelete(
+                wasm.scopedAllocCString(store.jzClass), cache.zKeyJrnl
+              );
+            }finally{
+              wasm.scopedAllocPop(scope);
+            }
           }/*
              else: historically not done, but maybe otherwise delete
              all db pages from storageForZClass(zName)?
@@ -17047,15 +17410,12 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
             }
           }
           if( s ){
+            /* Test zPath, not jzPath: s.jzClass is the db's name
+               even when zPath names its journal. */
             const key = s.keyPrefix+
-                  (cache.rxJournalSuffix.test(jzPath) ? "jrnl" : "1");
-            const res = s.storage.getItem(key) ? 0 : 1;
-            /* This res value looks completely backwards to me, and
-               is the opposite of the native kvvfs's impl, but it's
-               working, whereas reimplementing the native one
-               faithfully does not. Read the lib-level code of where
-               this is invoked, my expectation is that we set res to 0
-               for not-exists. */
+                  (cache.rxJournalSuffix.test(wasm.cstrToJs(zPath))
+                   ? "jrnl" : "1");
+            const res = s.storage.getItem(key) ? 1 : 0;
             //warn("access res",jzPath,res);
             wasm.poke32(pResOut, res);
           }else{
@@ -17094,7 +17454,16 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           }
         }
         return 0;
-      }
+      },
+
+      /**
+         This VFS's xSleep() must be a no-op. In this environment,
+         only db handles within the same thread can ever come into
+         contention, and that contention cannot be resolved if
+         one of the handles sleeps in that same thread.
+         See also: forum:3f0794c5d8
+      */
+      xSleep: (pVfs,ms)=>0,
 
     }/*.vfs*/,
 
@@ -17113,6 +17482,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           kvvfs?.log?.xClose && debug("xClose", pFile, h);
           if( h ){
             pFileHandles.delete(pFile);
+            unlockFile(h, capi.SQLITE_LOCK_NONE);
             const s = h.store;//storageForZClass(h.jzClass);
             s.files = s.files.filter((v)=>v!==h.file);
             if( --s.refc<=0 && s.deleteAtRefc0 ){
@@ -17191,6 +17561,82 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         }
       },
 
+      xLock: function(pFile, iLock){
+        cache.popError();
+        try{
+          const h = pFileHandles.get(pFile);
+          if( capi.SQLITE_LOCK_NONE!==iLock ){
+            /* Tells the impl to re-read its size. */
+            originalMethods.ioDb.xLock(pFile, iLock);
+          }
+          /**
+             This impl is based off of the one in the opfs-sahpool VFS
+             impl which, in turn, is based off of the impl in
+             os_unix.c.
+          */
+          if(h.lockType>=iLock) return 0;
+          let lk = mapPathToLocks.get(h.jzClass);
+          if(!lk){
+            lk = Object.assign(Object.create(null),{
+              nShared: 0, lockType: capi.SQLITE_LOCK_NONE
+            });
+            mapPathToLocks.set(h.jzClass, lk);
+          }
+          if(h.lockType!==lk.lockType
+             && (lk.lockType>=capi.SQLITE_LOCK_PENDING
+                 || iLock>capi.SQLITE_LOCK_SHARED)){
+            return capi.SQLITE_BUSY;
+          }
+          if(iLock===capi.SQLITE_LOCK_SHARED){
+            ++lk.nShared;
+            if(lk.lockType===capi.SQLITE_LOCK_NONE) lk.lockType = iLock;
+          }else if(iLock===capi.SQLITE_LOCK_EXCLUSIVE && lk.nShared>1){
+            if(h.lockType===capi.SQLITE_LOCK_RESERVED){
+              h.lockType = lk.lockType = capi.SQLITE_LOCK_PENDING;
+            }
+            return capi.SQLITE_BUSY;
+          }else{
+            lk.lockType = iLock;
+          }
+          h.lockType = iLock;
+          return 0;
+        }catch(e){
+          error("xLock", e);
+          return cache.setError(e);
+        }
+      },
+
+      xUnlock: function(pFile, iLock){
+        cache.popError();
+        try{
+          if( capi.SQLITE_LOCK_NONE===iLock ){
+            /* Tells the impl to re-read its size on the next op. */
+            originalMethods.ioDb.xUnlock(pFile, iLock);
+          }
+          const h = pFileHandles.get(pFile);
+          unlockFile(h, iLock);
+          return 0;
+        }catch(e){
+          error("xUnlock", e);
+          return cache.setError(e);
+        }
+      },
+
+      xCheckReservedLock: function(pFile, pOut){
+        cache.popError();
+        try{
+          const h = pFileHandles.get(pFile);
+          const lk = mapPathToLocks.get(h.jzClass);
+          wasm.poke32(pOut,
+                      (!!lk && lk.lockType>capi.SQLITE_LOCK_SHARED)
+                      ? 1 : 0)
+          return 0;
+        }catch(e){
+          error("xCheckReservedLock", e);
+          return cache.setError(e);
+        }
+      },
+
 
     }/*.ioDb*/,
 
@@ -17199,6 +17645,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
          are copied as-is from the ioDb objects. Others are specific
          to journal files. */
       xClose: true,
+      xLock: true,
+      xUnlock: true,
+      xCheckReservedLock: true,
     }/*.ioJrnl*/
   }/*methodOverrides*/;
 
@@ -17407,7 +17856,10 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      is not set.
 
      - "pages": An array holding the raw encoded db pages in their
-     proper order.
+     proper order: pages[N] holds db page N+1. A page which has no
+     record in the storage, e.g. a freelist page which SQLite never
+     needed to write, has a null entry. Such pages read as all
+     zeroes.
 
      Throws if this db is not opened.
 
@@ -17491,12 +17943,17 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       }
     }
     if( opt.decodePages ) cache.memBufferFree(1);
-    /* Now sort the page numbers and move them into an array. In JS
-       property keys are always strings, so we have to coerce them to
-       numbers so we can get them sorted properly for the array. */
-    Object.keys(pages).map((v)=>+v).sort().forEach(
-      (v)=>rc.pages.push(pages[v])
-    );
+    /* Now move the pages into an array indexed by page number - 1.
+       Page records may have gaps, so leave a null entry for each
+       missing page, so that import() puts every page back at its
+       own page number. In JS property keys are always strings, so
+       we have to coerce them to numbers. */
+    for(const ndx of Object.keys(pages).map((v)=>+v)){
+      rc.pages[ndx-1] = pages[ndx];
+    }
+    for(let i = 0; i < rc.pages.length; ++i){
+      rc.pages[i] ??= null;
+    }
     return rc;
   }/* sqlite3_js_kvvfs_export */;
 
@@ -17570,10 +18027,14 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       const s = store.storage;
       s.setItem(keyPrefix+'sz', exp.size);
       if( exp.journal ) s.setItem(keyPrefix+'jrnl', exp.journal);
-      if( exp.pages[0] instanceof Uint8Array ){
+      /* exp.pages[N] is db page N+1. Null entries are pages which
+         have no record, so skip them. */
+      const pgFirst = exp.pages.find((p)=>p);
+      if( pgFirst instanceof Uint8Array ){
         /* raw binary pages */
         //debug("pages",exp.pages);
         exp.pages.forEach((u,ndx)=>{
+          if( !u ) return;
           const n = u.length;
           if( 0 && cache.fixedPageSize !== n ){
             util.toss3(capi.SQLITE_RANGE,"Unexpected page size:", n);
@@ -17595,15 +18056,18 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
           //debug("(un)encoded page:",u,jenc);
           s.setItem(keyPrefix+(ndx+1), jenc);
         });
-      }else if( exp.pages[0] ){
+      }else if( pgFirst ){
         /* kvvfs-encoded pages */
-        exp.pages.forEach((v,ndx)=>s.setItem(keyPrefix+(ndx+1), v));
+        exp.pages.forEach((v,ndx)=>{
+          if( v ) s.setItem(keyPrefix+(ndx+1), v);
+        });
       }
       if( isNew ) installStorageAndJournal(store);
-    }catch{
+    }catch(e){
       if( !isNew ){
         try{sqlite3_js_kvvfs_clear(exp.name);}catch(ee){/*ignored*/}
       }
+      throw e;
     }finally{
       if( zEnc ) cache.memBufferFree(1);
     }
@@ -18063,7 +18527,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   }/* virtual table */
 
 
-})/*globalThis.sqlite3ApiBootstrap.initializers*/;
+})/*sqlite3ApiBootstrap.initializers*/;
 /*
   2026-03-04
 
@@ -18084,7 +18548,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   testing purposes only) using an undocumented and unsupported
   mechanism.
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   'use strict';
   if( sqlite3.config.disable?.vfs?.opfs &&
       sqlite3.config.disable.vfs['opfs-vfs'] ){
@@ -18428,11 +18892,15 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      called this way, the resolved value of the returned Promise is
      the number of bytes written to the target file.
 
-     It very specifically requires the input to be an SQLite3
-     database and throws if that's not the case.  It does so in
-     order to prevent this function from taking on a larger scope
-     than it is specifically intended to. i.e. we do not want it to
-     become a convenience for importing arbitrary files into OPFS.
+     It very specifically requires the input to be an SQLite3 database
+     and throws if that's not the case.  It does so in order to
+     prevent this function from taking on a larger scope than it is
+     specifically intended to. i.e. we do not want it to become a
+     convenience for importing arbitrary files into OPFS.  Caveat: as
+     of 3.54 in SEE builds, the "is this a db?" check is necessarily
+     lax to account for SEE-encrypted databases not having a legible
+     header. In such builds, only the db size is relevant for the
+     check.
 
      This routine rewrites the database header bytes in the output
      file (not the input array) to force disabling of WAL mode.
@@ -18918,6 +19386,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
            so would need to pass it to the async proxy. That would
            make it inordinately expensive considering that it's
            just a hint.
+
+           See: forum:a2f573b00cda1372
         */
         wasm.poke(pOut, 0, 'i32');
         return 0;
@@ -19178,7 +19648,7 @@ const initS11n = function(){
   */
   if(state.s11n) return state.s11n;
   const textDecoder = new TextDecoder(),
-        textEncoder = new TextEncoder('utf-8'),
+        textEncoder = new TextEncoder(),
         viewU8 = new Uint8Array(state.sabIO, state.sabS11nOffset, state.sabS11nSize),
         viewDV = new DataView(state.sabIO, state.sabS11nOffset, state.sabS11nSize);
   state.s11n = Object.create(null);
@@ -19337,7 +19807,6 @@ const initS11n = function(){
                                         "OPFS async proxy:", e);
                   }
                 }
-                /* _Sigh_... */
                 /* Discussion explaining this formulation:
                    https://github.com/sqlite/sqlite-wasm/pull/159 */
                 const url = new URL('sqlite3-opfs-async-proxy.js', import.meta.url);
@@ -19376,7 +19845,7 @@ const initS11n = function(){
             //| capi.SQLITE_OPEN_DELETEONCLOSE
                   | capi.SQLITE_OPEN_MAIN_DB;
             const pOut = wasm.scopedAlloc(8);
-            const dbFile = "/sanity/check/file"+randomFilename(8);
+            const dbFile = "/sanity/check/file"+opfsUtil.randomFilename(8);
             const zDbFile = wasm.scopedAllocCString(dbFile);
             let rc;
             state.s11n.serialize("This is ä string.");
@@ -19474,7 +19943,7 @@ const initS11n = function(){
                 state.sabFileBufView = new Uint8Array(state.sabIO, 0, state.fileBufferSize);
                 state.sabS11nView = new Uint8Array(state.sabIO, state.sabS11nOffset, state.sabS11nSize);
                 opfsVfs.initS11n();
-                delete opfsVfs.initS11n;
+                opfsVfs.initS11n = null;
                 if(options.sanityChecks){
                   warn("Running sanity checks because of opfs-sanity-check URL arg...");
                   sanityCheck();
@@ -19537,7 +20006,7 @@ const initS11n = function(){
   after sqlite3-api-oo1.js.
 */
 'use strict';
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   if( !sqlite3.opfs || sqlite3.config.disable?.vfs?.opfs ){
     return;
   }
@@ -19689,7 +20158,7 @@ const installOpfsVfs = async function(options){
     }/*extend sqlite3.oo1*/
   })/*bindVfs()*/;
 }/*installOpfsVfs()*/;
-globalThis.sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
+sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   return installOpfsVfs().catch((e)=>{
     sqlite3.config.warn("Ignoring inability to install 'opfs' sqlite3_vfs:",e);
   })
@@ -19740,6 +20209,9 @@ globalThis.sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   - Also because of that, it does not require the SharedArrayBuffer,
   so can function without the COOP/COEP HTTP response headers.
 
+  - Also because of that, this one is much faster and the performance
+  gap increases as the job sizes increase.
+
   - It can hypothetically support Safari 16.4+, whereas the "opfs" VFS
   requires v17 due to a subworker/storage bug in 16.x which makes it
   incompatible with that VFS.
@@ -19749,7 +20221,7 @@ globalThis.sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   major browsers released since March 2023). If that API is not
   detected, the VFS is not registered.
 */
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   'use strict';
   if( sqlite3.config.disable?.vfs?.['opfs-sahpool'] ){
     return;
@@ -20089,12 +20561,16 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
               ? pool.getPath(zName)
               : getRandomName();
         let sah = pool.getSAHForPath(path);
+        if(sah && (flags & capi.SQLITE_OPEN_CREATE)
+           && (flags & capi.SQLITE_OPEN_EXCLUSIVE)){
+          toss('file already exists:', path);
+        }
         if(!sah && (flags & capi.SQLITE_OPEN_CREATE)) {
           // File not found so try to create it.
           if(pool.getFileCount() < pool.getCapacity()) {
             // Choose an unassociated OPFS file from the pool.
             sah = pool.nextAvailableSAH();
-            pool.setAssociatedPath(sah, path, flags);
+            pool.setClientPath(sah, path, flags);
           }else{
             // File pool is full.
             toss('SAH pool is full. Cannot create file',path);
@@ -20171,7 +20647,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        This VFS's xSleep() must be a no-op. In this environment,
        only db handles within the same thread can ever come into
        contention, and that contention cannot be resolved if
-       one of the handles sleeds in that same thread.
+       one of the handles sleeps in that same thread.
        See also: forum:3f0794c5d8
     */
     vfsMethods.xSleep = (pVfs,ms)=>0;
@@ -20216,7 +20692,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     /* Maps SAH to an abstract File Object which contains
        various metadata about that handle. */
 
-    /** Buffer used by [sg]etAssociatedPath(). */
+    /** Buffer used by [sg]etClientPath(). */
     #apBody = new Uint8Array(HEADER_CORPUS_SIZE);
     // DataView for this.#apBody
     #dvBody;
@@ -20227,6 +20703,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     // Logging verbosity. See optionDefaults.verbosity.
     #verbosity;
 
+    /**
+       Options are documented in installOpfsSAHPoolVfs().
+    */
     constructor(options = Object.create(null)){
       this.#verbosity = options.verbosity ?? optionDefaults.verbosity;
       this.vfsName = options.name || optionDefaults.name;
@@ -20253,6 +20732,8 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     warn(...args){this.#logImpl(1, ...args)};
     error(...args){this.#logImpl(0, ...args)};
 
+    /* Design note: at the time this method was added, the developer
+       was unaware that getter syntax was an option: get vfs(){...} */
     getVfs(){return this.#cVfs}
 
     /* Current pool capacity. */
@@ -20280,29 +20761,39 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         const h = await this.#dhOpaque.getFileHandle(name, {create:true});
         const ah = await h.createSyncAccessHandle();
         this.#mapSAHToName.set(ah,name);
-        this.setAssociatedPath(ah, '', 0);
+        this.setClientPath(ah, '', 0);
         //this.#createFileObject(ah,undefined,name);
       }
       return this.getCapacity();
     }
 
     /**
-       Reduce capacity by n, but can only reduce up to the limit
-       of currently-available SAHs. Returns a Promise which resolves
-       to the number of slots really removed.
+       Reduce capacity by n, but can only reduce up to the limit of
+       currently-available SAHs. Returns a Promise which resolves to
+       the number of slots really removed. Throws if removal of an
+       OPFS filesystem entry fails for any reason, in which case the
+       VFS itself is left in a well-defined state, possibly partially
+       reduced in capacity compared to before this call, but the file
+       which was unable to be removed is in an undefined state. It may
+       be orphaned and/or later recycled.
+
+       As of 3.54, throws if n is an invalid value. Prior to that
+       an invalid value could cause it to remove all entries.
     */
     async reduceCapacity(n){
+      if(!Number.isSafeInteger(n) || n < 0){
+        toss('Invalid capacity reduction:', n);
+      }
       let nRm = 0;
       for(const ah of Array.from(this.#availableSAH)){
         if(nRm === n || this.getFileCount() === this.getCapacity()){
           break;
         }
         const name = this.#mapSAHToName.get(ah);
-        //this.#unmapFileObject(ah);
         ah.close();
-        await this.#dhOpaque.removeEntry(name);
         this.#mapSAHToName.delete(ah);
         this.#availableSAH.delete(ah);
+        await this.#dhOpaque.removeEntry(name);
         ++nRm;
       }
       return nRm;
@@ -20349,9 +20840,9 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         this.#mapSAHToName.set(ah, name);
         if(clearFiles){
           ah.truncate(HEADER_OFFSET_DATA);
-          this.setAssociatedPath(ah, '', 0);
+          this.setClientPath(ah, '', 0);
         }else{
-          const path = this.getAssociatedPath(ah);
+          const path = this.getClientPath(ah);
           if(path){
             this.#mapFilenameToSAH.set(path, ah);
           }else{
@@ -20375,43 +20866,57 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        Given an SAH, returns the client-specified name of
        that file by extracting it from the SAH's header.
 
-       On error, it disassociates SAH from the pool and
-       returns an empty string.
+       On error it disassociates SAH from the pool and returns an
+       empty string. Propagates any exceptions from the SAH API and
+       throws for short header reads.
     */
-    getAssociatedPath(sah){
-      sah.read(this.#apBody, {at: 0});
+    getClientPath(sah){
+      const nRead = sah.read(this.#apBody, {at: 0});
+      const nSah = sah.getSize();
+      const minSz = Math.min(this.#apBody.byteLength, nSah);
+      if( nRead<minSz ){
+        toss("OPFSSAHPool[",this.vfsName,"]: Short header read:",
+             nRead,"of", minSz," bytes");
+      }
       // Delete any unexpected files left over by previous
-      // untimely errors...
+      // untimely errors, recovering when we can...
       const flags = this.#dvBody.getUint32(HEADER_OFFSET_FLAGS);
+      const nPath = this.#apBody.indexOf(0);
+      if( nPath>0
+          && nSah>HEADER_OFFSET_DATA
+          && 0===(flags & capi.SQLITE_OPEN_DELETEONCLOSE) ){
+        /* This entry's header has presumably been "torn" by untimely
+           death during a write, but we can recover from that.
+           Discussion: bugs:7418667df7 */
+        return textDecoder.decode(this.#apBody.subarray(0, nPath));
+      }
       if(this.#apBody[0] &&
          ((flags & capi.SQLITE_OPEN_DELETEONCLOSE) ||
           (flags & PERSISTENT_FILE_TYPES)===0)){
         warn(`Removing file with unexpected flags ${flags.toString(16)}`,
              this.#apBody);
-        this.setAssociatedPath(sah, '', 0);
+        this.setClientPath(sah, '', 0);
         return '';
       }
-
       const fileDigest = new Uint32Array(HEADER_DIGEST_SIZE / 4);
       sah.read(fileDigest, {at: HEADER_OFFSET_DIGEST});
       const compDigest = this.computeDigest(this.#apBody, flags);
-      //warn("getAssociatedPath() flags",'0x'+flags.toString(16), "compDigest", compDigest);
+      //warn("getClientPath() flags",'0x'+flags.toString(16), "compDigest", compDigest);
       if(fileDigest.every((v,i) => v===compDigest[i])){
         // Valid digest
-        const pathBytes = this.#apBody.findIndex((v)=>0===v);
-        if(0===pathBytes){
+        if(0===nPath){
           // This file is unassociated, so truncate it to avoid
           // leaving stale db data laying around.
           sah.truncate(HEADER_OFFSET_DATA);
         }
-        //warn("getAssociatedPath() flags",'0x'+flags.toString(16), "compDigest", compDigest,"pathBytes",pathBytes);
-        return pathBytes
-          ? textDecoder.decode(this.#apBody.subarray(0,pathBytes))
+        //warn("getClientPath() flags",'0x'+flags.toString(16), "compDigest", compDigest,"nPath",nPath);
+        return nPath
+          ? textDecoder.decode(this.#apBody.subarray(0, nPath))
           : '';
       }else{
         // Invalid digest
         warn('Disassociating file with bad digest.');
-        this.setAssociatedPath(sah, '', 0);
+        this.setClientPath(sah, '', 0);
         return '';
       }
     }
@@ -20421,8 +20926,12 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
        into the given SAH. If path is an empty string then the file is
        disassociated from the pool but its previous name is preserved
        in the metadata.
+
+       If nameToRemove is truthy then it must be the "old" name when path
+       is falsy. This function removes the mapping of that name to an
+       SAH.
     */
-    setAssociatedPath(sah, path, flags){
+    setClientPath(sah, path, flags, nameToRemove){
       const enc = textEncoder.encodeInto(path, this.#apBody);
       if(HEADER_MAX_PATH_SIZE <= enc.written + 1/*NUL byte*/){
         toss("Path too long:",path);
@@ -20437,8 +20946,19 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       this.#apBody.fill(0, enc.written, HEADER_MAX_PATH_SIZE);
       this.#dvBody.setUint32(HEADER_OFFSET_FLAGS, flags);
       const digest = this.computeDigest(this.#apBody, flags);
-      //console.warn("setAssociatedPath(",path,") digest",digest);
+      //console.warn("setClientPath(",path,") digest",digest);
       sah.write(this.#apBody, {at: 0});
+      if(nameToRemove){
+        /* The placement of this is very specific: between the above
+           write and the digest. If the above write fails,
+           nameToRemove remains in the mapping pool. If it succeeds,
+           nameToRemove is no longer available and needs to be removed
+           from the SAH mapping. If the write() _below_ fails, that
+           leaves us with a consistent world view.
+
+           Discussion: bugs:432f260aa787a53 */
+        this.#mapFilenameToSAH.delete(nameToRemove);
+      }
       sah.write(digest, {at: HEADER_OFFSET_DIGEST});
       sah.flush();
 
@@ -20528,9 +21048,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     deletePath(path) {
       const sah = this.#mapFilenameToSAH.get(path);
       if(sah) {
-        // Un-associate the name from the SAH.
-        this.#mapFilenameToSAH.delete(path);
-        this.setAssociatedPath(sah, '', 0);
+        this.setClientPath(sah, '', 0, path);
       }
       return !!sah;
     }
@@ -20644,7 +21162,6 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       return true;
     }
 
-
     /**
        "Pauses" this VFS by unregistering it from SQLite and
        relinquishing all open SAHs, leaving the associated files
@@ -20737,7 +21254,11 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
             util.affirmDbHeader(chunk);
             checkedHeader = true;
           }
-          sah.write(chunk, {at:  HEADER_OFFSET_DATA + nWrote});
+          const n = sah.write(chunk, {at: HEADER_OFFSET_DATA + nWrote});
+          if( n!==chunk.byteLength ){
+            toss("Expected to write "+chunk.byteLength+
+                 "bytes but wrote"+n+".");
+          }
           nWrote += chunk.byteLength;
         }
         if( nWrote < 512 || 0!==nWrote % 512 ){
@@ -20745,17 +21266,17 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
         }
         if( !checkedHeader ){
           const header = new Uint8Array(20);
-          sah.read( header, {at: 0} );
+          sah.read( header, {at: HEADER_OFFSET_DATA} );
           util.affirmDbHeader( header );
         }
         sah.write(new Uint8Array([1,1]), {
           at: HEADER_OFFSET_DATA + 18
         }/*force db out of WAL mode*/);
       }catch(e){
-        this.setAssociatedPath(sah, '', 0);
+        this.setClientPath(sah, '', 0);
         throw e;
       }
-      this.setAssociatedPath(sah, name, capi.SQLITE_OPEN_MAIN_DB);
+      this.setClientPath(sah, name, capi.SQLITE_OPEN_MAIN_DB);
       return nWrote;
     }
 
@@ -20763,27 +21284,22 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
     importDb(name, bytes){
       if( bytes instanceof ArrayBuffer ) bytes = new Uint8Array(bytes);
       else if( bytes instanceof Function ) return this.importDbChunked(name, bytes);
+      util.affirmIsDb(bytes);
       const sah = this.#mapFilenameToSAH.get(name)
             || this.nextAvailableSAH()
             || toss("No available handles to import to.");
       const n = bytes.byteLength;
-      if(n<512 || n%512!=0){
-        toss("Byte array size is invalid for an SQLite db.");
-      }
-      const header = "SQLite format 3";
-      for(let i = 0; i < header.length; ++i){
-        if( header.charCodeAt(i) !== bytes[i] ){
-          toss("Input does not contain an SQLite database header.");
-        }
-      }
       const nWrote = sah.write(bytes, {at: HEADER_OFFSET_DATA});
       if(nWrote != n){
-        this.setAssociatedPath(sah, '', 0);
+        this.setClientPath(sah, '', 0);
         toss("Expected to write "+n+" bytes but wrote "+nWrote+".");
       }else{
+        sah.truncate(HEADER_OFFSET_DATA + n
+                     /* Ensure no trailing junk when overwriting an
+                        existing file with a shorter one. */);
         sah.write(new Uint8Array([1,1]), {at: HEADER_OFFSET_DATA+18}
                    /* force db out of WAL mode */);
-        this.setAssociatedPath(sah, name, capi.SQLITE_OPEN_MAIN_DB);
+        this.setClientPath(sah, name, capi.SQLITE_OPEN_MAIN_DB);
       }
       return nWrote;
     }
@@ -20797,7 +21313,6 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
       const lk = this.#mapPathToLock.get(filename);
       return !!lk && lk.lockType>capi.SQLITE_LOCK_SHARED;
     }
-
 
     /**
        Implements xLock() for the given xOpen-generated file object.
@@ -21057,16 +21572,17 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
 
      - byteArray exportFile(name)
 
-     Synchronously reads the contents of the given file into a Uint8Array
-     and returns it. This will throw if the given name is not currently
-     in active use or on I/O error. Note that the given name is _not_
-     visible directly in OPFS (or, if it is, it's not from this VFS).
+     Synchronously reads the contents of the given file into a
+     Uint8Array and returns it. This will throw if the given name is
+     not currently in active use or on I/O error. Because of how this
+     VFS maps names to storage, the given name is _not_ visible
+     directly in OPFS (or, if it is, it's not from this VFS).
 
      - number getCapacity()
 
-     Returns the number of files currently contained
-     in the SAH pool. The default capacity is only large enough for one
-     or two databases and their associated temp files.
+     Returns the number of files currently contained in the SAH
+     pool. The default capacity is only large enough for one or two
+     databases and their associated temp files.
 
      - number getFileCount()
 
@@ -21083,11 +21599,14 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      Imports the contents of an SQLite database, provided as a byte
      array or ArrayBuffer, under the given name, overwriting any
      existing content. Throws if the pool has no available file slots,
-     on I/O error, or if the input does not appear to be a
-     database. In the latter case, only a cursory examination is made.
+     on I/O error, or if the input does not appear to be a database.
+     In the latter case, only a cursory examination is made to
+     determine whether the input is a db (and only in non-SEE builds,
+     as we cannot distinguish encrypted DBs from garbage input).
+
      Results are undefined if the given db name refers to an opened
-     db.  Note that this routine is _only_ for importing database
-     files, not arbitrary files, the reason being that this VFS will
+     db.  This routine is _only_ for importing database files, not
+     arbitrary files, the reason being that this VFS will
      automatically clean up any non-database files so importing them
      is pointless.
 
@@ -21102,7 +21621,10 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
      called this way is the size of the resulting database.
 
      On success this routine rewrites the database header bytes in the
-     output file (not the input array) to force disabling of WAL mode.
+     output file (not the input array) to force disabling of WAL mode,
+     (A) for historical reasons and (B) getting WAL to work in this
+     build requires doing a (pragma locking_mode=exclusive) on the db
+     before using it.
 
      On a write error, the handle is removed from the pool and made
      available for re-use.
@@ -21315,7 +21837,7 @@ globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   deliverable somewhere after opfs-common-shared.c-pp.js.
 */
 'use strict';
-globalThis.sqlite3ApiBootstrap.initializers.push(function(sqlite3){
+sqlite3ApiBootstrap.initializers.push(function(sqlite3){
   if( !sqlite3.opfs || sqlite3.config.disable?.vfs?.['opfs-wl'] ){
     return;
   }
@@ -21406,7 +21928,7 @@ const installOpfsWlVfs = async function(options){
     }
   })/*bindVfs()*/;
 }/*installOpfsWlVfs()*/;
-globalThis.sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
+sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   return installOpfsWlVfs().catch((e)=>{
     sqlite3.config.warn("Ignoring inability to install the",vfsName,"sqlite3_vfs:",e);
   });
@@ -21439,8 +21961,9 @@ globalThis.sqlite3ApiBootstrap.initializersAsync.push(async (sqlite3)=>{
   pre-js.c-pp.js and friends.
 */
 try{
-  /* We are in the closing block of Module.runSQLite3PostLoadInit(), so
-     its arguments are visible here. */
+  /* We are in the closing block of Module.runSQLite3PostLoadInit(),
+     so its arguments are visible here, as are symbols exposed by the
+     amalgamated library JS files. */
 
   /* Config options for sqlite3ApiBootstrap(). */
   const bootstrapConfig = Object.assign(
@@ -21456,8 +21979,8 @@ try{
            ? EmscriptenModule['wasmExports']
            : EmscriptenModule['asm']/* emscripten <=3.1.43 */)
     },
-    globalThis.sqlite3ApiBootstrap.defaultConfig, // default options
-    globalThis.sqlite3ApiConfig || {} // optional client-provided options
+    sqlite3ApiBootstrap.defaultConfig, // default options
+    globalThis.sqlite3ApiConfig ?? {} // optional client-provided options
   );
 
   sqlite3InitScriptInfo.debugModule("Bootstrapping lib config", bootstrapConfig);
@@ -21468,14 +21991,13 @@ try{
      but that's not practical in this particular build constellation
      because of the order everything happens in.  Clients may either
      define globalThis.sqlite3ApiConfig or modify
-     globalThis.sqlite3ApiBootstrap.defaultConfig to tweak the default
+     sqlite3ApiBootstrap.defaultConfig to tweak the default
      configuration used by a no-args call to sqlite3ApiBootstrap(),
      but must have first loaded their WASM module in order to be able
      to provide the necessary configuration state.
   */
-  const p = globalThis.sqlite3ApiBootstrap(bootstrapConfig);
-  delete globalThis.sqlite3ApiBootstrap;
-  return p /* the eventual result of globalThis.sqlite3InitModule() */;
+  const p = sqlite3ApiBootstrap(bootstrapConfig);
+  return p /* the eventual result of sqlite3InitModule() */;
 }catch(e){
   console.error("sqlite3ApiBootstrap() error:",e);
   throw e;
@@ -21500,20 +22022,7 @@ try{
 // Export using a UMD style export, or ES6 exports if selected
 
 
-/* ^^^^ ACHTUNG: blank line at the start is necessary because
-   Emscripten will not add a newline in some cases and we need
-   a blank line for a sed-based kludge for the ES6 build.
-
-   extern-post-js.js must be appended to the resulting sqlite3.js
-   file. It gets its name from being used as the value for the
-   --extern-post-js=... Emscripten flag. This code, unlike most of the
-   associated JS code, runs outside of the Emscripten-generated module
-   init scope, in the current global scope.
-
-   At the time this is run, the global-scope sqlite3InitModule
-   function will have just been defined.
-*/
-const toExportForESM =
+export default
 (function(){
   //console.warn("this is extern-post-js");
   /**
@@ -21528,6 +22037,8 @@ const toExportForESM =
     throw new Error("Expecting sqlite3InitModule to be defined by the Emscripten build.");
   }
   /**
+     sIMS => sqlite3InitModuleState
+
      We need to add some state which our custom Module.locateFile()
      can see, but an Emscripten limitation currently prevents us from
      attaching it to the sqlite3InitModule function object:
@@ -21537,14 +22048,17 @@ const toExportForESM =
      The only(?) current workaround is to temporarily stash this state
      into the global scope and delete it when sqlite3InitModule()
      is called.
+
+     This state is consumed by pre-js.c-pp.js. That file lives above
+     this one in the built JS module but it's executed after this one.
   */
-  const sIMS = globalThis.sqlite3InitModuleState = Object.assign(Object.create(null),{
+  const sIMS = Object.assign(Object.create(null),{
     moduleScript: globalThis?.document?.currentScript,
     isWorker: ('undefined' !== typeof WorkerGlobalScope),
-    location: globalThis.location,
+    location: globalThis?.location,
     urlParams:  globalThis?.location?.href
       ? new URL(globalThis.location.href).searchParams
-      : new URLSearchParams(),
+      : new URLSearchParams()
     /*
       It is literally impossible to reliably get the name of _this_ script
       at runtime, so impossible to reliably derive X.wasm from script name
@@ -21553,27 +22067,75 @@ const toExportForESM =
       the name of the WASM file which our custom instantiateWasm() should to
       load. The build process populates this.
 
+      The primary reason we do this is because disparate builds
+      usually result in different JS but identical WASM files. To
+      avoid, e.g., that we have to ship two separate WASM files for
+      vanilla and ESM builds, we rewire all builds which produce
+      identical binaries to use a single copy of those binaries.
+
       Module.instantiateWasm() is found in pre-js.c-pp.js.
     */
-    wasmFilename: 'sqlite3.wasm' /* replaced by the build process */
+    ,wasmFilename: 'sqlite3.wasm' /* replaced by the build process */
   });
   sIMS.debugModule =
     sIMS.urlParams.has('sqlite3.debugModule')
     ? (...args)=>console.warn('sqlite3.debugModule:',...args)
     : ()=>{};
 
-  if(sIMS.urlParams.has('sqlite3.dir')){
-    sIMS.sqlite3Dir = sIMS.urlParams.get('sqlite3.dir') +'/';
-  }else if(sIMS.moduleScript){
+  /**
+     Fetches sIMS.urlParams.get(key). If that looks like it might
+     be a remote path value then null is returned and a console
+     warning may be emitted. If it looks like it's a local path,
+     it is returned.
+
+     [bugs:74f052d3d2]: do not allow URL arguments which are used for
+     determining file locations to be anything other than what appears
+     to be a local file reference. That is the only documented use for
+     these args and allowing URLs as values leads to chaos. This is
+     believed to resolve that report but is also considered a stopgap
+     measure. Potential TODO is only allow query parameters from the
+     same origin as this script.
+  */
+  const getPathArgument = (key)=>{
+    const s = sIMS.urlParams.get(key);
+    //console.warn("sIMS.getPathArgument(",key,")",s);
+    if( !s ) return s;
+    if( s.indexOf(':')>=0 || s.indexOf('//')>=0 || s.indexOf('\\')>=0 ){
+      console.warn(
+        "Rejecting path string",key,"because it does not look",
+        "like a local path:",s
+      );
+      return null;
+    }
+    return s;
+  };
+  if( sIMS.urlParams.has('sqlite3.dir') ){
+    const s = getPathArgument('sqlite3.dir');
+    if( s ){
+      sIMS.sqlite3Dir = s + (s[s.length-1]==='/' ? '' : '/');
+    }
+  }else if( sIMS.moduleScript?.src ){
     const li = sIMS.moduleScript.src.split('/');
     li.pop();
     sIMS.sqlite3Dir = li.join('/') + '/';
   }
 
-  const sIM = globalThis.sqlite3InitModule = function ff(...args){
+  /** The replacement for Emscripten-generated sqlite3InitModule(). */
+  const sIM = sqlite3InitModule = function ff(...args){
     //console.warn("Using replaced sqlite3InitModule()",globalThis.location);
-    sIMS.emscriptenLocateFile = args[0]?.locateFile /* see pre-js.c-pp.js [tag:locateFile] */;
-    sIMS.emscriptenInstantiateWasm = args[0]?.instantiateWasm /* see pre-js.c-pp.js [tag:locateFile] */;
+    /**
+       Conventionally, the first argument to an Emscripten-generated
+       module init function is a client-provided Object which
+       overrides the Module object. Because we cannot offer any sort
+       of API stability for that, we have historically not processed
+       or accepted any arguments. As a "back door" we offer selective
+       overrides of some options, as handled below via args[0].
+
+       See pre-js.c-pp.js [tag:locateFile] for the details and a link
+       to the relevant discussion.
+    */
+    sIMS.emscriptenLocateFile = args[0]?.locateFile;
+    sIMS.emscriptenInstantiateWasm = args[0]?.instantiateWasm;
     return originalInit(...args).then((EmscriptenModule)=>{
       sIMS.debugModule("sqlite3InitModule() sIMS =",sIMS);
       sIMS.debugModule("sqlite3InitModule() EmscriptenModule =",EmscriptenModule);
@@ -21583,23 +22145,18 @@ const toExportForESM =
         !!ff.__isUnderTest
       );
       sIMS.debugModule("sqlite3InitModule() sqlite3 =",s);
-      //const rv = s.asyncPostInit();
-      //delete s.asyncPostInit;
       return s;
     }).catch((e)=>{
       console.error("Exception loading sqlite3 module:",e);
       throw e;
     });
   };
-  sIM.ready = originalInit.ready;
-
-  if(sIMS.moduleScript){
-    let src = sIMS.moduleScript.src.split('/');
+  if( sIMS.moduleScript?.src ){
+    /* Record this script's directory part */
+    const src = sIMS.moduleScript.src.split('/');
     src.pop();
     sIMS.scriptDir = src.join('/') + '/';
   }
   sIMS.debugModule('extern-post-js.c-pp.js sqlite3InitModuleState =',sIMS);
   return sIM;
 })();
-sqlite3InitModule = toExportForESM;
-export default sqlite3InitModule;

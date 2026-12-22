@@ -54,8 +54,8 @@ describe("createNodeSqliteVectorIndex", () => {
 		]);
 
 		expect(index.runtimeInfo()).toMatchObject({
-			sqliteVersion: "3.53.4",
-			vectorVersion: "1.1.2",
+			sqliteVersion: "3.55.0",
+			vectorVersion: "1.2.0",
 			bundledExtensions: ["vector_version"],
 		});
 		expect(

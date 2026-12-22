@@ -2,8 +2,8 @@ import { type MemoryProfile } from "../sqlite/memoryProfile.js";
 import type { SqlConnectionControl } from "./control.js";
 import type { SqlSerializer } from "./serializer.js";
 import type { SqlBind, SqlExecResult, SqlImportOptions, SqlImportResult, SqlRow, SqlRuntimeInfo, SqlStatement, SqlStorage, SqlTransactionResult } from "./types.js";
-export declare const PINNED_SQLITE_VERSION = "3.53.4";
-export declare const PINNED_VECTOR_VERSION = "1.1.2";
+export declare const PINNED_SQLITE_VERSION = "3.55.0";
+export declare const PINNED_VECTOR_VERSION = "1.2.0";
 type RawBind = ReadonlyArray<unknown> | Readonly<Record<string, unknown>>;
 /** The slice of an OO1 prepared statement the engine uses. */
 export interface SqlRawStatement {

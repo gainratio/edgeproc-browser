@@ -232,7 +232,7 @@ describe("SqliteStateStoreDatabase", () => {
 		});
 		expect(await store.runtimeInfo()).toEqual({
 			name: "runtime",
-			sqliteVersion: "3.53.4",
+			sqliteVersion: "3.55.0",
 			persistence: "memory",
 			ownership: "isolated-worker",
 			schemaVersion: 7,

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // @gainratio/browser/sql/node — the SQL seam for Node test suites. The SAME
-// pinned SQLite build (3.53.4 + FTS5 + JSON1 + sqlite-vector 1.1.2), the same
+// pinned SQLite build (3.55.0 + FTS5 + JSON1 + sqlite-vector 1.2.0), the same
 // client and the same Worker-side handler as the browser, run in-process.
 // Every request and response is structured-cloned as postMessage would clone
 // it, so a test sees what the browser Worker would. Storage is memory only.

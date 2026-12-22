@@ -153,8 +153,8 @@ describe("SqlEngine on the pinned SQLite build", () => {
 		const info = db.runtimeInfo();
 		expect(info.fts5).toBe(true);
 		expect(info.json1).toBe(true);
-		expect(info.sqliteVersion).toBe("3.53.4");
-		expect(info.vectorVersion).toBe("1.1.2");
+		expect(info.sqliteVersion).toBe("3.55.0");
+		expect(info.vectorVersion).toBe("1.2.0");
 		db.close();
 	});
 
@@ -183,7 +183,7 @@ describe("SqlEngine on the pinned SQLite build", () => {
 			close: raw.close.bind(raw),
 			selectObjects: (sql, bind) =>
 				sql.includes("sqlite_version()")
-					? [{ sqlite: "3.0.0", vector: "1.1.2", fts5: 1 }]
+					? [{ sqlite: "3.0.0", vector: "1.2.0", fts5: 1 }]
 					: raw.selectObjects(sql, bind),
 		};
 		expect(
@@ -197,8 +197,8 @@ describe("SqlEngine on the pinned SQLite build", () => {
 
 	it.each([
 		["no version row", []],
-		["another sqlite-vector", [{ sqlite: "3.53.4", vector: "9.9.9", fts5: 1 }]],
-		["no FTS5", [{ sqlite: "3.53.4", vector: "1.1.2", fts5: 0 }]],
+		["another sqlite-vector", [{ sqlite: "3.55.0", vector: "9.9.9", fts5: 1 }]],
+		["no FTS5", [{ sqlite: "3.55.0", vector: "1.2.0", fts5: 0 }]],
 	])("refuses a runtime with %s", (_label, row) => {
 		const raw = forged(sqlite.openMemory(), (sql) =>
 			sql.includes("sqlite_version()") ? row : undefined,
@@ -217,7 +217,7 @@ describe("SqlEngine on the pinned SQLite build", () => {
 		const raw = forged(sqlite.openMemory(), (sql) => {
 			if (!constructed) return undefined;
 			if (sql.includes("sqlite_version()")) {
-				return [{ sqlite: "3.53.4", vector: "1.1.2", fts5: 0 }];
+				return [{ sqlite: "3.55.0", vector: "1.2.0", fts5: 0 }];
 			}
 			return sql.includes("json_valid") ? [{ ok: 0 }] : undefined;
 		});

@@ -12,23 +12,23 @@ const ASSETS_README = readFileSync(
 	"utf8",
 );
 
-// emscripten/emsdk:6.0.11 multi-arch manifest list (released 2026-10-02).
-const EMSDK_6_0_11 =
-	"emscripten/emsdk@sha256:cdefec943f04fd4b2b2fe23b0a1a346be9fc560ef5784a83faa27dd351381372";
+// emscripten/emsdk:7.0.5 multi-arch manifest list.
+const EMSDK_7_0_5 =
+	"emscripten/emsdk@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1";
 
 describe("SQLite WASM toolchain pin", () => {
-	it("builds with the digest-pinned Emscripten 6.0.11 image", () => {
-		expect(SCRIPT).toContain(`EMSDK_IMAGE=${EMSDK_6_0_11}\n`);
+	it("builds with the digest-pinned Emscripten 7.0.5 image", () => {
+		expect(SCRIPT).toContain(`EMSDK_IMAGE=${EMSDK_7_0_5}\n`);
 	});
 
 	it("documents the same Emscripten version and digest it builds with", () => {
 		expect(ASSETS_README).toContain(
-			`| Emscripten | 6.0.11 | image \`${EMSDK_6_0_11}\` |`,
+			`| Emscripten | 7.0.5 | image \`${EMSDK_7_0_5}\` |`,
 		);
 	});
 
-	// SQLite's build runs wasm-opt with --all-features. Binaryen 133 (emsdk
-	// 6.x) then emits the compact-imports encoding (import kind 0x7f), which
+	// SQLite's build runs wasm-opt with --all-features. Binaryen 134 (emsdk
+	// 7.x) then emits the compact-imports encoding (import kind 0x7f), which
 	// no shipping browser can compile. The flag must come after --all-features.
 	it("keeps the compact-imports encoding out of sqlite3.wasm", () => {
 		expect(SCRIPT).toMatch(

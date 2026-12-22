@@ -5,6 +5,16 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **SQLite runtime rebuilt on SQLite 3.55.0, sqlite-vector 1.2.0 and Emscripten 7.0.5.** The pin moved from 3.53.4 / 1.1.2 / 6.0.11; `sqlite3.wasm` is 959,271 bytes (was 932,259) and `sqlite3.mjs` is 849,401 bytes (was 819,040). The build now reads SQLite's bundler wasm beside the build (`jswasm/bundler/`), because upstream no longer copies it into `jswasm/`. SQLite 3.55.0 contains the four `opfs-sahpool` check-ins this repository used to backport (ea1d55e202e6e, 9e2caaa382, c9dd4d88e4, ad1bbfc2bd), so local patches 0002-0005 and their `PATCHED_*` hash checks were removed; the inline OPFS proxy patch 0001 was retargeted to the new loader.
+
+### Fixed
+
+- **The weekly SQLite latest check survives a transient GitHub/upstream 5xx.** The check now retries 408, 429, 500, 502, 503 and 504 responses (and dropped connections) with a short backoff before failing closed. The 2026-12-21 run had found the 3.55.0 update, then failed with a 503 while listing open issues to update the notification issue.
+
 ## [0.4.6] - 2026-11-08
 
 Disk-paged `TurboQuant` governed by SQLite's page cache and memory PRAGMAs (`PRAGMA cache_size`, `PRAGMA soft_heap_limit`, `PRAGMA hard_heap_limit`) without pinning vector blocks in RAM.

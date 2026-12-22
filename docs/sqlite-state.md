@@ -104,7 +104,7 @@ cap is 64 MiB and can be reduced or raised (up to 1 GiB) with `maxImportBytes`.
 
 ## Multi-tab ownership
 
-Persistent mode uses SQLite 3.53.4's official `opfs-wl` VFS. It maps SQLite
+Persistent mode uses SQLite 3.55.0's official `opfs-wl` VFS. It maps SQLite
 `xLock`/`xUnlock` to origin-wide browser Web Locks, so separate tabs and Workers
 can safely open the same file. Rollback-journal transactions and a five-second
 busy timeout provide the database-level exclusion; the epoch CAS provides the
