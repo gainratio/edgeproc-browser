@@ -22,7 +22,7 @@
 // `pnpm/action-setup@v6`, `actions/setup-node@v5`) and nothing that could notice.
 // Each rule below is paired with its own accept/reject cases so the rule itself
 // is proven, not assumed.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -356,24 +356,28 @@ describe("the token-scope rule itself", () => {
 	});
 });
 
-// ci-v3.3.0 is the last ci release that ships the reusable bricks; ci's default
-// branch deleted them. Dependabot must never bump these pins, under either owner,
-// or the bump lands on a commit without the files and every run vanishes.
-describe("dependabot keeps the central ci pins frozen", () => {
+// Dependency updates are SECURITY-ONLY. The scheduled version-update config is
+// gone, so nothing auto-bumps a pin. The old config used to ignore hseshadr/ci*
+// and gainratio/ci* because a bump past ci-v3.3.0 lands on a commit without the
+// reusable workflows. With no version-update config there is nothing to ignore;
+// the invariant is now asserted from the sources that remain: no ci pin at all
+// in the workflows or the manifest, so no updater has a central-ci pin to move.
+describe("dependency updates are security-only", () => {
 	const DEPENDABOT = fileURLToPath(
 		new URL("../.github/dependabot.yml", import.meta.url),
 	);
+	const PACKAGE = fileURLToPath(new URL("../package.json", import.meta.url));
 
-	const ignored = (): readonly string[] =>
-		[
-			...readFileSync(DEPENDABOT, "utf8").matchAll(
-				/^\s*-\s*dependency-name:\s*"([^"]+)"/gm,
-			),
-		].flatMap((m) => (m[1] === undefined ? [] : [m[1]]));
+	it("ships no scheduled version-update configuration", () => {
+		expect(existsSync(DEPENDABOT)).toBe(false);
+	});
 
-	it("ignores the central ci repository under both owners", () => {
-		expect(ignored()).toEqual(
-			expect.arrayContaining(["hseshadr/ci*", "gainratio/ci*"]),
+	it("leaves no central ci pin in the remaining workflow and manifest sources", () => {
+		// The workflow pins already pass the immutable-SHA rule above; this asserts
+		// no ci ref remains for a security update (or a mistaken config) to move.
+		expect(ciRefs()).toEqual([]);
+		expect(readFileSync(PACKAGE, "utf8")).not.toMatch(
+			/(?:hseshadr|gainratio)\/ci\b|@gainratio\/ci\b/,
 		);
 	});
 });
