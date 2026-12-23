@@ -37,6 +37,9 @@ jobs:
 
       - name: Compare pins with upstream and upsert the update issue
         # Node built-ins only (fetch, fs): no install step, no dependencies.
+        # The token authenticates the GitHub API reads as well as the issue
+        # upsert, so the weekly run is not subject to the anonymous rate limit.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/check-sqlite-latest.mjs --issue

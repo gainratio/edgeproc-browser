@@ -200,12 +200,13 @@ export function assess(pinned, latest, backports = []) {
 }
 
 // GitHub and the upstream sites occasionally answer a healthy request with a
-// transient 5xx or drop the connection. Retry a few times with a short backoff
-// so a blip is not reported as "the watchdog cannot see"; any other non-2xx
-// (auth, rate limit, a moved endpoint) still fails closed immediately. A POST
-// is never retried: the request may have opened the issue before the response
-// was lost, and a retry would duplicate it.
-const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+// transient 5xx, a 403 rate limit or a dropped connection. Retry a few times
+// with a short backoff so a blip is not reported as "the watchdog cannot see";
+// any other non-2xx (401, 404, a moved endpoint) still fails closed
+// immediately. A POST is never retried, even for a retryable status: the
+// request may have opened the issue before the response was lost, and a retry
+// would duplicate it.
+const RETRYABLE_STATUS = new Set([403, 408, 429, 500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [250, 1000, 2500];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -233,11 +234,20 @@ async function request(fetchImpl, url, init = {}) {
 	}
 }
 
+/** GitHub API headers, authenticated when a token is available. */
+export function githubHeaders(token) {
+	return {
+		accept: "application/vnd.github+json",
+		...(token === undefined || token === ""
+			? {}
+			: { authorization: `Bearer ${token}` }),
+	};
+}
+
 /** Open the update issue, or update the one already open. Never duplicates. */
 export async function upsertIssue({ repo, token, body, fetchImpl = fetch }) {
 	const headers = {
-		accept: "application/vnd.github+json",
-		authorization: `Bearer ${token}`,
+		...githubHeaders(token),
 		"content-type": "application/json",
 	};
 	const base = `${GITHUB_API}/repos/${repo}/issues`;
@@ -258,8 +268,13 @@ export async function upsertIssue({ repo, token, body, fetchImpl = fetch }) {
 	});
 }
 
-async function latestVector(fetchImpl) {
-	const headers = { accept: "application/vnd.github+json" };
+/**
+ * The latest sqlite-vector release and the commit its tag resolves to. Reads
+ * go through githubHeaders so an available GITHUB_TOKEN raises the rate limit;
+ * the weekly unauthenticated call was what hit a 403.
+ */
+export async function latestVector({ fetchImpl = fetch, token } = {}) {
+	const headers = githubHeaders(token);
 	const api = `${GITHUB_API}/repos/${VECTOR_REPO}`;
 	const rel = await (
 		await request(fetchImpl, `${api}/releases/latest`, { headers })
@@ -291,6 +306,7 @@ function localBackports() {
 }
 
 async function main() {
+	const token = process.env.GITHUB_TOKEN;
 	const script = readFileSync(
 		fileURLToPath(new URL("./build-sqlite-vector-wasm.sh", import.meta.url)),
 		"utf8",
@@ -302,14 +318,14 @@ async function main() {
 		pinned,
 		{
 			sqlite: parseSqliteDownloadPage(page),
-			vector: await latestVector(fetch),
+			vector: await latestVector({ token }),
 			emsdk: parseEmsdkTags(hub, pinned.emsdkDigest),
 		},
 		localBackports(),
 	);
 	console.log(result.behind ? result.body : "All pins are current.");
 	if (!result.behind || !process.argv.includes("--issue")) return;
-	const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo } = process.env;
+	const { GITHUB_REPOSITORY: repo } = process.env;
 	if (!token || !repo)
 		throw new Error("--issue needs GITHUB_TOKEN and GITHUB_REPOSITORY");
 	await upsertIssue({ repo, token, body: result.body });

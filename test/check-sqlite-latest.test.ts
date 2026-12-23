@@ -10,7 +10,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	assess,
 	compareVersions,
+	githubHeaders,
 	ISSUE_TITLE,
+	latestVector,
 	parseBackports,
 	parseEmsdkTags,
 	parsePinned,
@@ -313,6 +315,123 @@ describe("local upstream backports", () => {
 	});
 });
 
+describe("githubHeaders", () => {
+	it("authenticates with a token when one is available", () => {
+		expect(githubHeaders("t0k")).toEqual({
+			accept: "application/vnd.github+json",
+			authorization: "Bearer t0k",
+		});
+	});
+
+	it.each([undefined, ""])(
+		"leaves the request unauthenticated for %j",
+		(token) => {
+			expect(githubHeaders(token)).toEqual({
+				accept: "application/vnd.github+json",
+			});
+		},
+	);
+});
+
+describe("latestVector", () => {
+	const release = (tag: string) =>
+		new Response(JSON.stringify({ tag_name: tag }), { status: 200 });
+	const commit = (sha: string) =>
+		new Response(JSON.stringify({ sha }), { status: 200 });
+
+	it("sends GITHUB_TOKEN on both release and commit reads", async () => {
+		const seen: { url: string; headers: Record<string, string> }[] = [];
+		const fetchImpl = async (
+			url: string,
+			init: { headers?: Record<string, string> } = {},
+		) => {
+			seen.push({ url, headers: init.headers ?? {} });
+			return url.endsWith("/releases/latest")
+				? release("1.2.0")
+				: commit(COMMIT_NEW);
+		};
+		await expect(latestVector({ token: "t0k", fetchImpl })).resolves.toEqual({
+			tag: "1.2.0",
+			commit: COMMIT_NEW,
+		});
+		expect(seen).toHaveLength(2);
+		for (const call of seen) {
+			expect(call.headers.authorization).toBe("Bearer t0k");
+		}
+	});
+
+	it("still works unauthenticated for a local report-only run", async () => {
+		const seen: Record<string, string>[] = [];
+		const fetchImpl = async (
+			url: string,
+			init: { headers?: Record<string, string> } = {},
+		) => {
+			seen.push(init.headers ?? {});
+			return url.endsWith("/releases/latest")
+				? release("1.2.0")
+				: commit(COMMIT_PINNED);
+		};
+		await expect(latestVector({ fetchImpl })).resolves.toEqual({
+			tag: "1.2.0",
+			commit: COMMIT_PINNED,
+		});
+		for (const headers of seen) expect(headers.authorization).toBeUndefined();
+	});
+
+	it("retries a rate-limit 403 on a read, then succeeds", async () => {
+		let calls = 0;
+		const fetchImpl = async (url: string) => {
+			calls++;
+			if (calls === 1) return new Response("rate limited", { status: 403 });
+			return url.endsWith("/releases/latest")
+				? release("1.2.0")
+				: commit(COMMIT_NEW);
+		};
+		vi.useFakeTimers();
+		try {
+			const pending = latestVector({ token: "t0k", fetchImpl });
+			await vi.runAllTimersAsync();
+			await expect(pending).resolves.toEqual({
+				tag: "1.2.0",
+				commit: COMMIT_NEW,
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(calls).toBe(3);
+	});
+
+	it("fails closed after the retries are exhausted", async () => {
+		let calls = 0;
+		const fetchImpl = async (): Promise<Response> => {
+			calls++;
+			return new Response("still rate limited", { status: 403 });
+		};
+		vi.useFakeTimers();
+		try {
+			const pending = latestVector({ token: "t0k", fetchImpl });
+			const assertion = expect(pending).rejects.toThrow(/403/);
+			await vi.runAllTimersAsync();
+			await assertion;
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(calls).toBe(4);
+	});
+
+	it("does not retry a 401 refusal", async () => {
+		let calls = 0;
+		const fetchImpl = async (): Promise<Response> => {
+			calls++;
+			return new Response("bad credentials", { status: 401 });
+		};
+		await expect(latestVector({ token: "bad", fetchImpl })).rejects.toThrow(
+			/401/,
+		);
+		expect(calls).toBe(1);
+	});
+});
+
 interface Call {
 	readonly method: string;
 	readonly url: string;
@@ -372,12 +491,36 @@ describe("upsertIssue", () => {
 		]);
 	});
 
-	it("fails closed when the API refuses", async () => {
+	it("fails closed immediately when the API refuses auth", async () => {
 		const fetchImpl = async (): Promise<Response> =>
-			new Response("nope", { status: 403 });
+			new Response("nope", { status: 401 });
 		await expect(
 			upsertIssue({ repo, token: "t", body: "b", fetchImpl }),
-		).rejects.toThrow(/403/);
+		).rejects.toThrow(/401/);
+	});
+
+	it("retries a rate-limit 403 while listing open issues, then succeeds", async () => {
+		let listCalls = 0;
+		const fetchImpl = async (
+			_url: string,
+			init: { method?: string } = {},
+		): Promise<Response> => {
+			if ((init.method ?? "GET") === "GET") {
+				listCalls++;
+				if (listCalls === 1) return new Response("busy", { status: 403 });
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			return new Response(JSON.stringify({ number: 99 }), { status: 201 });
+		};
+		vi.useFakeTimers();
+		try {
+			const pending = upsertIssue({ repo, token: "t", body: "b", fetchImpl });
+			await vi.runAllTimersAsync();
+			await expect(pending).resolves.toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(listCalls).toBe(2);
 	});
 
 	it("retries a transient 5xx instead of failing the weekly run", async () => {
@@ -404,23 +547,26 @@ describe("upsertIssue", () => {
 		expect(listCalls).toBe(2);
 	});
 
-	it("does not retry a POST that may already have opened the issue", async () => {
-		let posts = 0;
-		const fetchImpl = async (
-			_url: string,
-			init: { method?: string } = {},
-		): Promise<Response> => {
-			if ((init.method ?? "GET") === "GET") {
-				return new Response(JSON.stringify([]), { status: 200 });
-			}
-			posts++;
-			return new Response("busy", { status: 503 });
-		};
-		await expect(
-			upsertIssue({ repo, token: "t", body: "b", fetchImpl }),
-		).rejects.toThrow(/503/);
-		expect(posts).toBe(1);
-	});
+	it.each([403, 503])(
+		"does not retry a POST that may already have opened the issue (%i)",
+		async (status) => {
+			let posts = 0;
+			const fetchImpl = async (
+				_url: string,
+				init: { method?: string } = {},
+			): Promise<Response> => {
+				if ((init.method ?? "GET") === "GET") {
+					return new Response(JSON.stringify([]), { status: 200 });
+				}
+				posts++;
+				return new Response("busy", { status });
+			};
+			await expect(
+				upsertIssue({ repo, token: "t", body: "b", fetchImpl }),
+			).rejects.toThrow(new RegExp(String(status)));
+			expect(posts).toBe(1);
+		},
+	);
 });
 
 it("pins the exact issue title the task promises", () => {

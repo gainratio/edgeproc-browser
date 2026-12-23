@@ -72,6 +72,16 @@ export declare function assess(
 	},
 	backports?: ReadonlyArray<Backport>,
 ): Assessment;
+/** GitHub API headers, authenticated when a token is available. */
+export declare function githubHeaders(token?: string): {
+	readonly accept: string;
+	readonly authorization?: string;
+};
+/** The latest sqlite-vector release and the commit its tag resolves to. */
+export declare function latestVector(options?: {
+	readonly fetchImpl?: FetchLike;
+	readonly token?: string;
+}): Promise<VectorRelease>;
 /** Open the update issue, or update the one already open. Never duplicates. */
 export declare function upsertIssue(options: {
 	readonly repo: string;
