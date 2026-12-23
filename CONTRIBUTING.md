@@ -75,8 +75,11 @@ To bump:
    `sqlite3-opfs-async-proxy.js` SHA-256 values into the script, then run it again.
    If a patch in `scripts/sqlite-wasm-patches/` no longer applies, update it.
 3. Run `pnpm gate` (it includes `verify:dist`) and `pnpm test:browser`.
-4. Add a `CHANGELOG.md` line, open a PR, and release as usual by pushing a
-   `v*` tag after it merges. Close the update issue.
+4. Add a `CHANGELOG.md` entry, bump `package.json`'s version and the README/API
+   version strings, open a PR, and after it merges push an annotated
+   `v<version>` tag. The publish workflow verifies the tag matches
+   `package.json`, the tagged commit is on `main`, and CI is green. Close the
+   update issue.
 
 ## Things that will be pushed back on
 

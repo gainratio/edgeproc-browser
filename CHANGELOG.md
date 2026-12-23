@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.7] - 2026-12-23
 
 ### Changed
 
@@ -13,11 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dev-only parse5 dependency floored at 8.1.1 for GHSA-wp8c-jm64-5g84.** The jsdom path had resolved parse5 8.0.1; a `parse5 >=8.1.1 <9` override now pins 8.1.1 (and its `entities` dependency to 9.0.0), the first version that fixes the low-surrogate DoS advisory.
 - **The weekly SQLite latest check authenticates its GitHub API reads and retries rate limits/transient failures.** The check now sends `GITHUB_TOKEN`, when available, on the sqlite-vector release and commit lookups as well as the issue upsert, so it no longer runs under the anonymous rate limit. It retries 403, 408, 429, 500, 502, 503 and 504 responses (and dropped connections) with a short backoff before failing closed; a POST is still never retried, so the issue can never be duplicated. The unauthenticated `GET .../releases/latest` had hit a 403 and only passed on retry, and an earlier run hit a 503 while listing open issues.
 
 ### Documentation
 
-- **README now states what is published.** 0.4.6 is the latest published release; `main` is ahead with the pending 0.4.7 runtime bump (SQLite 3.55.0 / sqlite-vector 1.2.0 / emsdk 7.0.5, parse5 8.1.1, and the update-check retry). The README no longer claims `main` is the same code as 0.4.6.
+- **README and API docs state the published version.** Both now document 0.4.7 as the latest published release, including the SQLite 3.55.0 / sqlite-vector 1.2.0 / emsdk 7.0.5 runtime, the parse5 8.1.1 floor, and the update-check retry/auth fix. The README no longer describes `main` as ahead of the published version.
 - **Local check tiers are named accurately.** `pnpm gate` is the unit-tier command CI's first job runs; `pnpm gate:full` adds the three-engine browser suite, and CI's gitleaks and publish-path jobs are listed separately.
 - **Dependency docs and policy.** `docs/dependencies.md` ranges match `package.json`, the 0.4.6 date matches the tag and npm publish date (2026-11-10), and `CONTRIBUTING.md` records the security-only dependency-update policy and monthly `pnpm outdated` review.
 
