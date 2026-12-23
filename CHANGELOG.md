@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The weekly SQLite latest check survives a transient GitHub/upstream 5xx.** The check now retries 408, 429, 500, 502, 503 and 504 responses (and dropped connections) with a short backoff before failing closed. The 2026-12-21 run had found the 3.55.0 update, then failed with a 503 while listing open issues to update the notification issue.
+- **The weekly SQLite latest check authenticates its GitHub API reads and retries rate limits/transient failures.** The check now sends `GITHUB_TOKEN`, when available, on the sqlite-vector release and commit lookups as well as the issue upsert, so it no longer runs under the anonymous rate limit. It retries 403, 408, 429, 500, 502, 503 and 504 responses (and dropped connections) with a short backoff before failing closed; a POST is still never retried, so the issue can never be duplicated. The unauthenticated `GET .../releases/latest` had hit a 403 and only passed on retry, and an earlier run hit a 503 while listing open issues.
 
 ### Documentation
 

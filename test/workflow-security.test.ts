@@ -362,6 +362,33 @@ describe("the token-scope rule itself", () => {
 // reusable workflows. With no version-update config there is nothing to ignore;
 // the invariant is now asserted from the sources that remain: no ci pin at all
 // in the workflows or the manifest, so no updater has a central-ci pin to move.
+// The weekly watchdog reads the GitHub API. Without the workflow token those
+// GETs fall under the anonymous rate limit (the run that hit a 403), and the
+// issue upsert would fail too. Pin the wiring, not just the script.
+describe("SQLite latest watchdog authentication", () => {
+	const watchdog = (): string =>
+		readFileSync(
+			fileURLToPath(
+				new URL("../.github/workflows/sqlite-latest.yml", import.meta.url),
+			),
+			"utf8",
+		);
+	const checkStep = (): string => {
+		const yaml = watchdog();
+		const start = yaml.indexOf("node scripts/check-sqlite-latest.mjs");
+		return start === -1 ? "" : yaml.slice(0, start);
+	};
+
+	it("passes GITHUB_TOKEN and GITHUB_REPOSITORY to the check", () => {
+		expect(checkStep()).toMatch(
+			/^ {10}GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m,
+		);
+		expect(checkStep()).toMatch(
+			/^ {10}GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}$/m,
+		);
+	});
+});
+
 describe("dependency updates are security-only", () => {
 	const DEPENDABOT = fileURLToPath(
 		new URL("../.github/dependabot.yml", import.meta.url),
