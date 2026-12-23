@@ -58,7 +58,7 @@ pnpm demo                          # about 4 s
    rejected with SignatureError — fail-closed holds.
 ```
 
-## 3. The one command CI runs
+## 3. The unit-tier command CI mirrors
 
 ```bash
 pnpm gate                          # 30-50 s
@@ -67,14 +67,16 @@ pnpm gate                          # 30-50 s
 This runs, in order: lint (Biome), typecheck (tsc), build, `verify:dist` (a clean build must
 match the committed `dist/`), then every unit test with coverage (Vitest). Success ends with
 `Test Files  37 passed (37)` and no `ERROR: Coverage` lines. Coverage floors are 90% lines,
-statements and functions, 85% branches.
+statements and functions, 85% branches. CI's first job runs this same command.
 
-CI also runs the real-browser tests, so run them before a PR that touches the Worker, OPFS,
-or SQLite:
+CI also runs the real-browser tests in Chromium, Firefox and WebKit, a full-history gitleaks
+scan, and the publish path dry run. Run the browser tests before a PR that touches the
+Worker, OPFS, or SQLite:
 
 ```bash
 pnpm exec playwright install chromium firefox webkit   # once
-pnpm test:browser                       # ends with "1 skipped, 15 passed"
+pnpm gate:full                          # gate plus the browser suite
+pnpm test:browser                       # browser suite only; ends with "1 skipped, 15 passed"
 ```
 
 The skipped test is the warm-boot benchmark. Point it at a real bundle (a directory with
@@ -131,8 +133,9 @@ its hash check.
 
 - **Branch names** follow the commit type: `feat/...`, `fix/...`, `docs/...`.
 - **Commit messages** use the same prefix (`fix(sync): ...`, `docs: ...`), as in `git log`.
-- **CI runs three checks** on every PR to `main`: a full-history secret scan (gitleaks),
-  `pnpm gate`, and `pnpm test:browser` in Chromium. All three must pass.
+- **CI runs four checks** on every PR to `main`: a full-history secret scan (gitleaks),
+  `pnpm gate`, `pnpm test:browser` in Chromium, Firefox and WebKit, and the publish path
+  dry run. All four must pass.
 - **Reviewers look for:** a test that fails without your change; no renamed exports in
   `src/index.ts` (deprecate and add instead); no new runtime dependency without a case made
   in an issue first; no new export without a caller. See
