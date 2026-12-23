@@ -212,8 +212,12 @@ that changed. More in [Architecture](docs/ARCHITECTURE.md) and
 npm install @gainratio/browser
 ```
 
-This README documents 0.4.6, which is the same code as `main` at
-the time of writing. pnpm and Bun work too. To pin an exact commit instead:
+This README documents 0.4.6, the latest published release. `main` is ahead of
+it: the next release, 0.4.7, is pending and includes the SQLite 3.55.0 /
+sqlite-vector 1.2.0 / emsdk 7.0.5 runtime bump, the parse5 8.1.1 floor, and the
+SQLite update-check retry. `npm install @gainratio/browser` installs 0.4.6
+today, which still ships SQLite 3.53.4 and sqlite-vector 1.1.2. pnpm and Bun
+work too. To pin an exact commit instead:
 `pnpm add github:gainratio/edgeproc-browser#<commit-sha>`.
 
 Besides the main import there are subpath imports for the Worker entry, unbundled use,
@@ -232,10 +236,13 @@ pnpm gate
 ```
 
 `pnpm gate` runs lint, type checks, the build, a check that the committed `dist/` matches a
-clean build, and the unit tests with coverage. It is the same command CI runs, and takes
-under a minute. `pnpm test:browser` runs the real-browser tests that CI also runs (Chromium, plus a cross-browser test in Firefox and WebKit). See
-[Getting started for developers](docs/GETTING_STARTED.md) for a code map, known local traps,
-and a walkthrough of a first change.
+clean build, and the unit tests with coverage. It is the same unit-tier command CI runs in
+its first job, and takes under a minute. CI also runs the real-browser suite in three
+engines, a full-history secret scan, and the publish dry run, so `pnpm gate` passing is
+necessary but not sufficient. `pnpm gate:full` adds the browser suite locally (Chromium,
+plus a cross-browser test in Firefox and WebKit); `pnpm test:browser` runs only that suite.
+See [Getting started for developers](docs/GETTING_STARTED.md) for a code map, known local
+traps, and a walkthrough of a first change.
 
 ## More detail
 

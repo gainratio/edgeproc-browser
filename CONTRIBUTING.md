@@ -16,11 +16,14 @@ pnpm gate
 ```
 
 `pnpm gate` runs lint (biome), typecheck (tsc), the build (tsc), then the tests
-with coverage (vitest) — the same command, in the same order, that CI runs. The
-build comes *before* the tests on purpose: `files: ["dist"]` means consumers get
-only the build output, and `test/dist-contract.test.ts` reads that output off
-disk. If the gate passes locally it should pass in CI. If it doesn't, that gap
-is a bug worth reporting.
+with coverage (vitest). It is the unit-tier command, in the same order, that
+CI's first job runs. CI also runs the real-browser suite in Chromium, Firefox
+and WebKit, a full-history gitleaks scan, and the publish dry run; those are not
+part of `pnpm gate`. `pnpm gate:full` runs `pnpm gate` and then the browser
+suite locally. The build comes *before* the tests on purpose: `files: ["dist"]`
+means consumers get only the build output, and `test/dist-contract.test.ts`
+reads that output off disk. If the gate passes locally it should pass in CI. If
+it doesn't, that gap is a bug worth reporting.
 
 ## Making a change
 
@@ -40,6 +43,16 @@ is a bug worth reporting.
 5. Open a pull request describing what changed and why.
 
 `pnpm lint:fix` will fix formatting for you. `pnpm test:watch` is the fast loop.
+
+## Dependency updates
+
+Dependency updates are security-only. Scheduled Dependabot version updates are
+off (`.github/dependabot.yml` was removed in #78), while GitHub Dependabot
+security updates remain enabled and open a PR when an advisory affects a
+dependency. `.github/workflows/dependency-audit.yml` also runs `pnpm audit`
+weekly. Review `pnpm outdated` by hand once a month and open a PR for the
+updates you want; keep runtime ranges in `package.json` and
+`docs/dependencies.md` in sync. Major updates are migrated by hand.
 
 ## Bumping SQLite, sqlite-vector or emsdk
 

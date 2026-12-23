@@ -100,6 +100,7 @@
 		"verify:dist": "node scripts/verify-dist.mjs",
 		"demo": "npm run build && node examples/quickstart.mjs",
 		"gate": "npm run lint && npm run typecheck && npm run build && npm run verify:dist && npm run test",
+		"gate:full": "npm run gate && npm run test:browser",
 		"preflight": "node scripts/preflight-publish.mjs",
 		"prepublishOnly": "npm run preflight && npm run gate"
 	},

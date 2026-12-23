@@ -15,7 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The weekly SQLite latest check survives a transient GitHub/upstream 5xx.** The check now retries 408, 429, 500, 502, 503 and 504 responses (and dropped connections) with a short backoff before failing closed. The 2026-12-21 run had found the 3.55.0 update, then failed with a 503 while listing open issues to update the notification issue.
 
-## [0.4.6] - 2026-11-08
+### Documentation
+
+- **README now states what is published.** 0.4.6 is the latest published release; `main` is ahead with the pending 0.4.7 runtime bump (SQLite 3.55.0 / sqlite-vector 1.2.0 / emsdk 7.0.5, parse5 8.1.1, and the update-check retry). The README no longer claims `main` is the same code as 0.4.6.
+- **Local check tiers are named accurately.** `pnpm gate` is the unit-tier command CI's first job runs; `pnpm gate:full` adds the three-engine browser suite, and CI's gitleaks and publish-path jobs are listed separately.
+- **Dependency docs and policy.** `docs/dependencies.md` ranges match `package.json`, the 0.4.6 date matches the tag and npm publish date (2026-11-10), and `CONTRIBUTING.md` records the security-only dependency-update policy and monthly `pnpm outdated` review.
+
+## [0.4.6] - 2026-11-10
 
 Disk-paged `TurboQuant` governed by SQLite's page cache and memory PRAGMAs (`PRAGMA cache_size`, `PRAGMA soft_heap_limit`, `PRAGMA hard_heap_limit`) without pinning vector blocks in RAM.
 
