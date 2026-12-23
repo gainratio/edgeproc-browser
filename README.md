@@ -2,7 +2,7 @@
 
 For web developers: have the browser check that downloaded data was signed by you and not changed, then keep it for offline use.
 
-**`npm install @gainratio/browser`** (version 0.4.6; `@edgeproc/browser` is the old, deprecated name)
+**`npm install @gainratio/browser`** (version 0.4.7; `@edgeproc/browser` is the old, deprecated name)
 
 **Docs:** [browser.gainratio.com](https://browser.gainratio.com/) · [Getting started](https://browser.gainratio.com/docs/) · [Examples](https://browser.gainratio.com/examples/)
 
@@ -212,12 +212,10 @@ that changed. More in [Architecture](docs/ARCHITECTURE.md) and
 npm install @gainratio/browser
 ```
 
-This README documents 0.4.6, the latest published release. `main` is ahead of
-it: the next release, 0.4.7, is pending and includes the SQLite 3.55.0 /
-sqlite-vector 1.2.0 / emsdk 7.0.5 runtime bump, the parse5 8.1.1 floor, and the
-SQLite update-check retry. `npm install @gainratio/browser` installs 0.4.6
-today, which still ships SQLite 3.53.4 and sqlite-vector 1.1.2. pnpm and Bun
-work too. To pin an exact commit instead:
+This README documents 0.4.7, the latest published release. It ships the SQLite
+3.55.0 / sqlite-vector 1.2.0 / emsdk 7.0.5 runtime, the parse5 8.1.1 floor, and
+the SQLite update-check retry/auth fix. `npm install @gainratio/browser`
+installs 0.4.7. pnpm and Bun work too. To pin an exact commit instead:
 `pnpm add github:gainratio/edgeproc-browser#<commit-sha>`.
 
 Besides the main import there are subpath imports for the Worker entry, unbundled use,
